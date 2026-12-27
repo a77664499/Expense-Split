@@ -3,6 +3,8 @@ import { detectInitialLang, saveLang, t } from './i18n/translations.js';
 import { getLocalIsoDate } from './core/utils.js';
 import { buildRoomHash, generateRoomCredentials, parseRoomHash } from './sync/crypto.js';
 import {
+  clearEncryptedIndexSession,
+  clearRoomSyncMeta,
   cloneModelIntoNewDoc,
   deleteLocalRoomDatabase,
   getRememberedIdentity,
@@ -12,15 +14,36 @@ import {
   readModelFromDoc,
   removeFromActivityIndex,
   seedDemoActivity,
+  setActivityHidden,
+  setEncryptedIndexSession,
   setRememberedIdentity,
   upsertActivityIndex,
 } from './sync/docModel.js';
+import {
+  disablePinLock,
+  hasPinLockEnabled,
+  loadPinConfig,
+  loadPrivacyMaskPref,
+  resetPinAndWipeLocalDevice,
+  savePrivacyMaskPref,
+  setupPinLock,
+  verifyPinAndUnlock,
+} from './sync/devicePrivacy.js';
 import { RoomSyncManager } from './sync/syncManager.js';
 import Lobby from './components/Lobby.jsx';
 import ActivityRoom from './components/ActivityRoom.jsx';
+import { PinLockScreen, PinSettingsModal } from './components/PinLockModal.jsx';
+import SecurityGuideModal from './components/SecurityGuideModal.jsx';
 
 export default function App() {
   const [lang, setLang] = useState(() => detectInitialLang());
+  const [pinConfig, setPinConfig] = useState(() => loadPinConfig());
+  const [pinEnabled, setPinEnabled] = useState(() => hasPinLockEnabled());
+  const [pinUnlocked, setPinUnlocked] = useState(() => !hasPinLockEnabled());
+  const [pinSettingsOpen, setPinSettingsOpen] = useState(false);
+  const [securityGuideOpen, setSecurityGuideOpen] = useState(false);
+  const [privacyMask, setPrivacyMask] = useState(() => loadPrivacyMaskPref());
+  const [ephemeralRoomId, setEphemeralRoomId] = useState('');
   const [savedActivities, setSavedActivities] = useState(() => loadActivityIndex());
   const [activeRoom, setActiveRoom] = useState(() => parseRoomHash(window.location.hash));
   const [roomModel, setRoomModel] = useState(null);
@@ -39,6 +62,8 @@ export default function App() {
   const [rotatedRoomId, setRotatedRoomId] = useState('');
   const managerRef = useRef(null);
   const pendingSeedRef = useRef(null);
+  const hiddenAtRef = useRef(0);
+  const isLocked = pinEnabled && !pinUnlocked;
 
   const handleLangChange = (nextLang) => {
     setLang(nextLang);
@@ -59,21 +84,56 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  const handleLockNow = () => {
+    clearEncryptedIndexSession();
+    if (managerRef.current) {
+      managerRef.current.destroy();
+      managerRef.current = null;
+    }
+    setRoomModel(null);
+    setRoomReady(false);
+    setSavedActivities([]);
+    setPinSettingsOpen(false);
+    setPinUnlocked(false);
+  };
+
+  // Auto-lock when returning from background after configured timeout
   useEffect(() => {
-    if (!activeRoom) {
+    if (!pinEnabled || !pinUnlocked || typeof document === 'undefined') return undefined;
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === 'visible' && hiddenAtRef.current > 0) {
+        const elapsed = Date.now() - hiddenAtRef.current;
+        hiddenAtRef.current = 0;
+        const limitMs = Math.max(0, Number(pinConfig?.autoLockMinutes ?? 5)) * 60000;
+        if (elapsed >= limitMs) {
+          handleLockNow();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [pinEnabled, pinUnlocked, pinConfig?.autoLockMinutes]);
+
+  useEffect(() => {
+    if (isLocked || !activeRoom) {
       if (managerRef.current) {
         managerRef.current.destroy();
         managerRef.current = null;
       }
       setRoomModel(null);
       setRoomReady(false);
-      setSavedActivities(loadActivityIndex());
+      if (!isLocked) {
+        setSavedActivities(loadActivityIndex());
+      }
       return undefined;
     }
 
     const { roomId, secretKey, snapshotParam } = activeRoom;
+    const isRoomEphemeral = ephemeralRoomId === roomId;
     setRoomReady(false);
-    setIdentityId(getRememberedIdentity(roomId));
+    setIdentityId(isRoomEphemeral ? '' : getRememberedIdentity(roomId));
 
     const manager = new RoomSyncManager({
       roomId,
@@ -81,7 +141,7 @@ export default function App() {
       snapshotParam,
       onStateChange: (nextModel) => {
         setRoomModel(nextModel);
-        if (nextModel.activity?.name && !nextModel.activity?.revokedAt) {
+        if (nextModel.activity?.name && !nextModel.activity?.revokedAt && !isRoomEphemeral) {
           upsertActivityIndex({
             roomId,
             secretKey,
@@ -134,7 +194,7 @@ export default function App() {
         managerRef.current = null;
       }
     };
-  }, [activeRoom?.roomId, activeRoom?.secretKey]);
+  }, [activeRoom?.roomId, activeRoom?.secretKey, isLocked, ephemeralRoomId]);
 
   const enterRoom = (roomId, secretKey, seedSpec = null, snapshotParam = '', replaceHistory = false) => {
     pendingSeedRef.current = seedSpec ? { roomId, ...seedSpec } : null;
@@ -147,7 +207,13 @@ export default function App() {
     setActiveRoom({ roomId, secretKey, snapshotParam: snapshotParam || '' });
   };
 
-  const handleJoinByLink = ({ roomId, secretKey, snapshotParam = '' }) => {
+  const handleJoinByLink = ({ roomId, secretKey, snapshotParam = '', ephemeral = false }) => {
+    if (ephemeral) {
+      setEphemeralRoomId(roomId);
+      enterRoom(roomId, secretKey, null, snapshotParam);
+      return;
+    }
+    setEphemeralRoomId('');
     const existing = loadActivityIndex().find((item) => item.roomId === roomId);
     if (!existing) {
       upsertActivityIndex({
@@ -171,6 +237,7 @@ export default function App() {
   };
 
   const handleCreateActivity = ({ name, date, baseCurrency, initialMembers, initialGroups = [], myName }) => {
+    setEphemeralRoomId('');
     const { roomId, secretKey } = generateRoomCredentials();
     enterRoom(roomId, secretKey, {
       myName,
@@ -189,6 +256,7 @@ export default function App() {
   };
 
   const handleStartDemo = () => {
+    setEphemeralRoomId('');
     const { roomId, secretKey } = generateRoomCredentials();
     enterRoom(roomId, secretKey, {
       myName: 'Karina',
@@ -199,6 +267,7 @@ export default function App() {
   };
 
   const handleImportModel = (parsedModel) => {
+    setEphemeralRoomId('');
     const { roomId, secretKey } = generateRoomCredentials();
     enterRoom(roomId, secretKey, {
       run: (doc) => {
@@ -215,9 +284,14 @@ export default function App() {
     const { roomId: newRoomId, secretKey: newSecretKey } = generateRoomCredentials();
 
     await managerRef.current.revokeAndCleanupOldRoom(actorName);
-    removeFromActivityIndex(oldRoomId);
+    if (ephemeralRoomId !== oldRoomId) {
+      removeFromActivityIndex(oldRoomId);
+    }
     deleteLocalRoomDatabase(oldRoomId);
 
+    if (ephemeralRoomId === oldRoomId) {
+      setEphemeralRoomId('');
+    }
     if (oldIdentityId) {
       setRememberedIdentity(newRoomId, oldIdentityId);
     }
@@ -246,6 +320,7 @@ export default function App() {
   };
 
   const handleOpenActivity = (item) => {
+    setEphemeralRoomId('');
     enterRoom(item.roomId, item.secretKey);
   };
 
@@ -254,7 +329,71 @@ export default function App() {
     setSavedActivities(loadActivityIndex());
   };
 
+  const handleToggleHideActivity = (roomId, nextHidden) => {
+    const updated = setActivityHidden(roomId, nextHidden);
+    setSavedActivities(updated);
+  };
+
+  const handleTogglePrivacyMask = () => {
+    setPrivacyMask((prev) => {
+      const next = !prev;
+      savePrivacyMaskPref(next);
+      return next;
+    });
+  };
+
+  const handleUnlockPin = async (pin) => {
+    const res = await verifyPinAndUnlock(pin);
+    if (!res.ok) return { ok: false };
+    setEncryptedIndexSession(res.aesKey, res.activities);
+    setSavedActivities(res.activities);
+    setPinConfig(res.config);
+    setPinUnlocked(true);
+    return { ok: true };
+  };
+
+  const handleSetupPin = async (pin, autoLockMinutes) => {
+    const currentList = loadActivityIndex();
+    const res = await setupPinLock(pin, currentList, { autoLockMinutes });
+    setEncryptedIndexSession(res.aesKey, currentList);
+    setPinConfig(res.config);
+    setPinEnabled(true);
+    setPinUnlocked(true);
+    setSavedActivities(currentList);
+  };
+
+  const handleDisablePin = async (pin) => {
+    const currentList = loadActivityIndex();
+    const res = await disablePinLock(pin, currentList);
+    if (!res.ok) return { ok: false };
+    clearEncryptedIndexSession();
+    setPinEnabled(false);
+    setPinUnlocked(true);
+    setPinConfig(null);
+    setSavedActivities(loadActivityIndex());
+    return { ok: true };
+  };
+
+  const handleResetWipePin = () => {
+    clearEncryptedIndexSession();
+    resetPinAndWipeLocalDevice();
+    window.history.pushState(null, '', window.location.pathname + window.location.search);
+    setActiveRoom(null);
+    setEphemeralRoomId('');
+    setPinEnabled(false);
+    setPinUnlocked(true);
+    setPinConfig(null);
+    setPrivacyMask(false);
+    setSavedActivities([]);
+  };
+
   const handleBackToLobby = () => {
+    if (activeRoom && ephemeralRoomId === activeRoom.roomId) {
+      deleteLocalRoomDatabase(activeRoom.roomId);
+      clearRoomSyncMeta(activeRoom.roomId);
+      setRememberedIdentity(activeRoom.roomId, '');
+      setEphemeralRoomId('');
+    }
     window.history.pushState(null, '', window.location.pathname + window.location.search);
     setRotatedRoomId('');
     setActiveRoom(null);
@@ -262,43 +401,81 @@ export default function App() {
 
   const handleSelectIdentity = (personId) => {
     if (!activeRoom) return;
-    setRememberedIdentity(activeRoom.roomId, personId);
+    if (ephemeralRoomId !== activeRoom.roomId) {
+      setRememberedIdentity(activeRoom.roomId, personId);
+    }
     setIdentityId(personId);
   };
 
-  if (!activeRoom || !roomModel || !managerRef.current) {
+  if (isLocked) {
     return (
-      <Lobby
+      <PinLockScreen
         lang={lang}
-        onLangChange={handleLangChange}
-        savedActivities={savedActivities}
-        onCreateActivity={handleCreateActivity}
-        onStartDemo={handleStartDemo}
-        onOpenActivity={handleOpenActivity}
-        onJoinByLink={handleJoinByLink}
-        onRemoveActivity={handleRemoveActivity}
-        onImportModel={handleImportModel}
+        onUnlock={handleUnlockPin}
+        onResetWipe={handleResetWipePin}
       />
     );
   }
 
   return (
-    <ActivityRoom
-      lang={lang}
-      onLangChange={handleLangChange}
-      roomId={activeRoom.roomId}
-      secretKey={activeRoom.secretKey}
-      doc={managerRef.current.doc}
-      model={roomModel}
-      syncStatus={syncStatus}
-      identityId={identityId}
-      roomReady={roomReady}
-      autoOpenShare={rotatedRoomId === activeRoom.roomId}
-      onClearAutoOpenShare={() => setRotatedRoomId('')}
-      onRotateRoomKey={handleRotateRoomKey}
-      onSelectIdentity={handleSelectIdentity}
-      onSyncNow={() => managerRef.current?.syncNow()}
-      onBackToLobby={handleBackToLobby}
-    />
+    <>
+      {!activeRoom || !roomModel || !managerRef.current ? (
+        <Lobby
+          lang={lang}
+          onLangChange={handleLangChange}
+          savedActivities={savedActivities}
+          pinEnabled={pinEnabled}
+          onOpenPinSettings={() => setPinSettingsOpen(true)}
+          onLockNow={handleLockNow}
+          privacyMask={privacyMask}
+          onTogglePrivacyMask={handleTogglePrivacyMask}
+          onToggleHideActivity={handleToggleHideActivity}
+          onOpenSecurityGuide={() => setSecurityGuideOpen(true)}
+          onCreateActivity={handleCreateActivity}
+          onStartDemo={handleStartDemo}
+          onOpenActivity={handleOpenActivity}
+          onJoinByLink={handleJoinByLink}
+          onRemoveActivity={handleRemoveActivity}
+          onImportModel={handleImportModel}
+        />
+      ) : (
+        <ActivityRoom
+          lang={lang}
+          onLangChange={handleLangChange}
+          roomId={activeRoom.roomId}
+          secretKey={activeRoom.secretKey}
+          doc={managerRef.current.doc}
+          model={roomModel}
+          syncStatus={syncStatus}
+          identityId={identityId}
+          roomReady={roomReady}
+          isEphemeral={ephemeralRoomId === activeRoom.roomId}
+          autoOpenShare={rotatedRoomId === activeRoom.roomId}
+          onClearAutoOpenShare={() => setRotatedRoomId('')}
+          onRotateRoomKey={handleRotateRoomKey}
+          onOpenSecurityGuide={() => setSecurityGuideOpen(true)}
+          onSelectIdentity={handleSelectIdentity}
+          onSyncNow={() => managerRef.current?.syncNow()}
+          onBackToLobby={handleBackToLobby}
+        />
+      )}
+
+      <PinSettingsModal
+        open={pinSettingsOpen}
+        lang={lang}
+        pinEnabled={pinEnabled}
+        autoLockMinutes={pinConfig?.autoLockMinutes ?? 5}
+        onSetupPin={handleSetupPin}
+        onDisablePin={handleDisablePin}
+        onLockNow={handleLockNow}
+        onClose={() => setPinSettingsOpen(false)}
+      />
+
+      <SecurityGuideModal
+        open={securityGuideOpen}
+        lang={lang}
+        onClose={() => setSecurityGuideOpen(false)}
+      />
+    </>
   );
 }

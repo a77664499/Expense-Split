@@ -2,7 +2,11 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Baby,
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
+  Eye,
+  EyeOff,
   Home,
   Link2,
   Plus,
@@ -34,6 +38,13 @@ export default function Lobby({
   lang,
   onLangChange,
   savedActivities,
+  pinEnabled = false,
+  onOpenPinSettings,
+  onLockNow,
+  privacyMask = false,
+  onTogglePrivacyMask,
+  onToggleHideActivity,
+  onOpenSecurityGuide,
   onCreateActivity,
   onStartDemo,
   onOpenActivity,
@@ -60,6 +71,8 @@ export default function Lobby({
   const [importError, setImportError] = useState('');
   const [joinLinkDraft, setJoinLinkDraft] = useState('');
   const [joinLinkError, setJoinLinkError] = useState('');
+  const [joinEphemeral, setJoinEphemeral] = useState(false);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [encryptedImportText, setEncryptedImportText] = useState('');
   const [inAppDismissed, setInAppDismissed] = useState(() => isDismissedBanner(IN_APP_BANNER_KEY));
@@ -75,8 +88,10 @@ export default function Lobby({
     }
     setJoinLinkError('');
     setJoinLinkDraft('');
+    const ephemeral = joinEphemeral;
+    setJoinEphemeral(false);
     if (onJoinByLink) {
-      onJoinByLink(parsed);
+      onJoinByLink({ ...parsed, ephemeral });
     }
   };
 
@@ -299,7 +314,31 @@ export default function Lobby({
                 <span className="brand-sub">{t(lang, 'appBrandSub')}</span>
               </div>
             </div>
-            <LangToggle lang={lang} onChange={onLangChange} onDark />
+            <div className="lobby-topbar-actions">
+              {onOpenPinSettings && (
+                <button
+                  id="btn-open-pin-settings"
+                  type="button"
+                  className={`lobby-pin-btn ${pinEnabled ? 'is-active' : ''}`}
+                  onClick={onOpenPinSettings}
+                >
+                  <Lock size={13} />
+                  <span>{pinEnabled ? t(lang, 'pinLockActiveBadge') : t(lang, 'pinLockBtn')}</span>
+                </button>
+              )}
+              {pinEnabled && onLockNow && (
+                <button
+                  id="btn-lock-app-now"
+                  type="button"
+                  className="lobby-pin-btn"
+                  onClick={onLockNow}
+                  title={t(lang, 'pinLockNowBtn')}
+                >
+                  <span>{t(lang, 'pinLockNowBtn')}</span>
+                </button>
+              )}
+              <LangToggle lang={lang} onChange={onLangChange} onDark />
+            </div>
           </div>
 
           <div className="lobby-hero animate-in">
@@ -452,6 +491,15 @@ export default function Lobby({
                 </button>
               </div>
             </form>
+            <label className="checkbox-row join-ephemeral-row">
+              <input
+                id="chk-join-ephemeral"
+                type="checkbox"
+                checked={joinEphemeral}
+                onChange={(e) => setJoinEphemeral(e.target.checked)}
+              />
+              <span>{t(lang, 'joinEphemeralLabel')}</span>
+            </label>
             {joinLinkError && (
               <div id="join-link-error" className="error-box" style={{ marginTop: 10 }}>
                 {joinLinkError}
@@ -459,112 +507,207 @@ export default function Lobby({
             )}
           </section>
 
-          <div className="section-heading-row">
-            <h2 className="section-heading">{t(lang, 'savedActivities')}</h2>
-            <span className="badge badge-ice num">{savedActivities.length}</span>
-          </div>
+          {(() => {
+            const visibleActivities = savedActivities.filter((item) => !item.hidden);
+            const hiddenActivities = savedActivities.filter((item) => Boolean(item.hidden));
 
-          {savedActivities.length === 0 ? (
-            <div className="empty-state">
-              <ReceiptText size={32} style={{ color: 'var(--ink-400)' }} />
-              <p>{t(lang, 'noSavedYet')}</p>
-            </div>
-          ) : (
-            <div className="activity-grid">
-              {savedActivities.map((item) => (
-                <div
-                  key={item.roomId}
-                  className="activity-card"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onOpenActivity(item)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onOpenActivity(item);
-                    }
-                  }}
-                >
-                  <div className="activity-card-top">
-                    <h3 className="activity-card-title">{item.name}</h3>
-                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
-                      {item.pendingSync ? (
-                        <span className="badge badge-amber" data-sync-badge="unsynced">
-                          {t(lang, 'lobbyUnsyncedBadge')}
-                        </span>
-                      ) : item.lastSyncedAt ? (
-                        <span className="badge badge-mint" data-sync-badge="synced">
-                          {t(lang, 'lobbySyncedBadge')}
-                        </span>
-                      ) : null}
-                      <span className="badge badge-ice">{item.baseCurrency || 'HKD'}</span>
-                    </div>
-                  </div>
-                  <div className="activity-card-meta">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Users size={14} /> {t(lang, 'membersCount', { n: item.peopleCount ?? 0 })}
-                    </span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <ReceiptText size={14} /> {t(lang, 'expensesCount', { n: item.expenseCount ?? 0 })}
-                    </span>
-                  </div>
-                  <div className="activity-card-footer">
-                    <span>
-                      {t(lang, 'lastOpened', {
-                        date: formatLocalDate(item.updatedAt || item.date),
-                      })}
-                    </span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-icon"
-                        aria-label={t(lang, 'removeFromDevice')}
-                        title={t(lang, 'removeFromDevice')}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setConfirmDialog({
-                            tone: 'danger',
-                            title: t(lang, 'confirmRemoveActivityTitle'),
-                            summaryLines: [{ label: t(lang, 'summaryActivity'), value: item.name }],
-                            warnings: [t(lang, 'removeConfirm', { name: item.name })],
-                            confirmLabel: t(lang, 'confirmDelete'),
-                            onConfirm: () => {
-                              setConfirmDialog(null);
-                              onRemoveActivity(item.roomId);
-                            },
-                          });
-                        }}
-                      >
-                        <Trash2 size={15} style={{ color: 'var(--ink-400)' }} />
-                      </button>
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          fontWeight: 700,
-                          color: 'var(--navy-900)',
-                          fontSize: 13,
-                        }}
-                      >
-                        {t(lang, 'openActivity')} <ArrowRight size={14} />
+            const renderCard = (item, isHiddenCard = false) => (
+              <div
+                key={item.roomId}
+                className={`activity-card ${privacyMask ? 'is-masked' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => onOpenActivity(item)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpenActivity(item);
+                  }
+                }}
+              >
+                <div className="activity-card-top">
+                  <h3 className="activity-card-title">
+                    {privacyMask ? t(lang, 'privacyMaskedTitle') : item.name}
+                  </h3>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
+                    {item.pendingSync ? (
+                      <span className="badge badge-amber" data-sync-badge="unsynced">
+                        {t(lang, 'lobbyUnsyncedBadge')}
                       </span>
-                    </div>
+                    ) : item.lastSyncedAt ? (
+                      <span className="badge badge-mint" data-sync-badge="synced">
+                        {t(lang, 'lobbySyncedBadge')}
+                      </span>
+                    ) : null}
+                    <span className="badge badge-ice">{privacyMask ? '•••' : (item.baseCurrency || 'HKD')}</span>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
+                <div className="activity-card-meta">
+                  {privacyMask ? (
+                    <span>{t(lang, 'privacyMaskedMeta')}</span>
+                  ) : (
+                    <>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Users size={14} /> {t(lang, 'membersCount', { n: item.peopleCount ?? 0 })}
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <ReceiptText size={14} /> {t(lang, 'expensesCount', { n: item.expenseCount ?? 0 })}
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="activity-card-footer">
+                  <span>
+                    {privacyMask
+                      ? '••••-••-••'
+                      : t(lang, 'lastOpened', {
+                          date: formatLocalDate(item.updatedAt || item.date),
+                        })}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {onToggleHideActivity && (
+                      <button
+                        id={`btn-hide-activity-${item.roomId}`}
+                        type="button"
+                        className="btn btn-ghost btn-icon"
+                        aria-label={isHiddenCard ? t(lang, 'unhideActivityBtn') : t(lang, 'hideActivityBtn')}
+                        title={isHiddenCard ? t(lang, 'unhideActivityBtn') : t(lang, 'hideActivityBtn')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleHideActivity(item.roomId, !isHiddenCard);
+                        }}
+                      >
+                        {isHiddenCard ? (
+                          <Eye size={15} style={{ color: 'var(--ink-500)' }} />
+                        ) : (
+                          <EyeOff size={15} style={{ color: 'var(--ink-400)' }} />
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      aria-label={t(lang, 'removeFromDevice')}
+                      title={t(lang, 'removeFromDevice')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDialog({
+                          tone: 'danger',
+                          title: t(lang, 'confirmRemoveActivityTitle'),
+                          summaryLines: [{ label: t(lang, 'summaryActivity'), value: privacyMask ? t(lang, 'privacyMaskedTitle') : item.name }],
+                          warnings: [t(lang, 'removeConfirm', { name: privacyMask ? t(lang, 'privacyMaskedTitle') : item.name })],
+                          confirmLabel: t(lang, 'confirmDelete'),
+                          onConfirm: () => {
+                            setConfirmDialog(null);
+                            onRemoveActivity(item.roomId);
+                          },
+                        });
+                      }}
+                    >
+                      <Trash2 size={15} style={{ color: 'var(--ink-400)' }} />
+                    </button>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontWeight: 700,
+                        color: 'var(--navy-900)',
+                        fontSize: 13,
+                      }}
+                    >
+                      {t(lang, 'openActivity')} <ArrowRight size={14} />
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+
+            return (
+              <>
+                <div className="section-heading-row">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <h2 className="section-heading">{t(lang, 'savedActivities')}</h2>
+                    <span className="badge badge-ice num">{visibleActivities.length}</span>
+                  </div>
+                  {savedActivities.length > 0 && onTogglePrivacyMask && (
+                    <div className="section-heading-actions">
+                      <button
+                        id="btn-toggle-privacy-mask"
+                        type="button"
+                        className={`btn btn-sm ${privacyMask ? 'btn-primary' : 'btn-soft'}`}
+                        aria-pressed={privacyMask}
+                        onClick={onTogglePrivacyMask}
+                      >
+                        {privacyMask ? <Eye size={14} /> : <EyeOff size={14} />}
+                        <span>{privacyMask ? t(lang, 'privacyMaskDisable') : t(lang, 'privacyMaskEnable')}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {savedActivities.length === 0 ? (
+                  <div className="empty-state">
+                    <ReceiptText size={32} style={{ color: 'var(--ink-400)' }} />
+                    <p>{t(lang, 'noSavedYet')}</p>
+                  </div>
+                ) : visibleActivities.length === 0 ? (
+                  <div className="empty-state">
+                    <EyeOff size={28} style={{ color: 'var(--ink-400)' }} />
+                    <p>{t(lang, 'allActivitiesHiddenNote')}</p>
+                  </div>
+                ) : (
+                  <div className="activity-grid">
+                    {visibleActivities.map((item) => renderCard(item, false))}
+                  </div>
+                )}
+
+                {hiddenActivities.length > 0 && (
+                  <div className="hidden-activities-section">
+                    <button
+                      id="btn-toggle-hidden-activities"
+                      type="button"
+                      className="hidden-activities-toggle"
+                      aria-expanded={hiddenOpen}
+                      onClick={() => setHiddenOpen((v) => !v)}
+                    >
+                      <EyeOff size={15} />
+                      <span>{t(lang, 'hiddenActivitiesTitle', { n: hiddenActivities.length })}</span>
+                      {hiddenOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                    </button>
+                    {hiddenOpen && (
+                      <div className="activity-grid" id="hidden-activities-grid" style={{ marginTop: 12 }}>
+                        {hiddenActivities.map((item) => renderCard(item, true))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+
           <div className="app-version-footer num">
             <span>SplitLedger · build {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}</span>
-            <a
-              className="version-changelog-link"
-              href="https://github.com/a77664499/Expense-Split/blob/splitledger-v2/CHANGELOG.md"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t(lang, 'changelogLink')}
-            </a>
+            <span className="app-footer-links">
+              <a
+                className="version-changelog-link"
+                href="https://github.com/a77664499/Expense-Split/blob/splitledger-v2/CHANGELOG.md"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t(lang, 'changelogLink')}
+              </a>
+              {onOpenSecurityGuide && (
+                <button
+                  id="btn-open-security-guide"
+                  type="button"
+                  className="version-changelog-link version-changelog-btn"
+                  onClick={onOpenSecurityGuide}
+                >
+                  {t(lang, 'securityGuideLink')}
+                </button>
+              )}
+            </span>
           </div>
         </div>
       </main>

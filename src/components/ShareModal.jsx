@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { X, Copy, Check, Share2, Lock, ShieldAlert, KeyRound } from 'lucide-react';
+import { X, Copy, Check, Share2, Lock, ShieldAlert, KeyRound, ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { buildRoomHash } from '../sync/crypto.js';
 import { encodeSnapshotToHashParam, MAX_SNAPSHOT_PARAM_LEN } from '../sync/docModel.js';
@@ -13,6 +13,7 @@ export default function ShareModal({
   doc,
   activityName,
   onRotateKey,
+  onOpenSecurityGuide,
   isRevoked = false,
   justRotated = false,
   onClose,
@@ -21,6 +22,7 @@ export default function ShareModal({
   const [copiedType, setCopiedType] = useState('');
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [rotating, setRotating] = useState(false);
+  const [privacyRisksOpen, setPrivacyRisksOpen] = useState(false);
 
   const { liveUrl, snapshotUrl, snapshotKb, snapshotTooLarge } = useMemo(() => {
     const base = `${window.location.origin}${window.location.pathname}`;
@@ -271,9 +273,57 @@ export default function ShareModal({
             </div>
           )}
 
-          <div className="preview-box" style={{ fontSize: 12.5, alignItems: 'flex-start', gap: 8 }}>
-            <Lock size={15} style={{ flexShrink: 0, marginTop: 2 }} />
-            <span>{t(lang, 'privacyNote')}</span>
+          <div className="preview-box privacy-risks-box" id="share-privacy-box">
+            <div className="privacy-risks-head">
+              <Lock size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{t(lang, 'privacyNote')}</span>
+            </div>
+            <button
+              id="btn-toggle-share-privacy"
+              type="button"
+              className="privacy-risks-toggle"
+              aria-expanded={privacyRisksOpen}
+              onClick={() => setPrivacyRisksOpen((v) => !v)}
+            >
+              {privacyRisksOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              <span>
+                {privacyRisksOpen
+                  ? t(lang, 'privacyRisksToggleHide')
+                  : t(lang, 'privacyRisksToggleShow')}
+              </span>
+            </button>
+            {privacyRisksOpen && (
+              <div className="privacy-risks-list" id="share-privacy-risks">
+                <div className="privacy-risk-item">
+                  <strong>{t(lang, 'privacyRiskMetadataTitle')}</strong>
+                  <span>{t(lang, 'privacyRiskMetadataDesc')}</span>
+                </div>
+                <div className="privacy-risk-item">
+                  <strong>{t(lang, 'privacyRiskHistoryTitle')}</strong>
+                  <span>{t(lang, 'privacyRiskHistoryDesc')}</span>
+                </div>
+                <div className="privacy-risk-item">
+                  <strong>{t(lang, 'privacyRiskScreenshotTitle')}</strong>
+                  <span>{t(lang, 'privacyRiskScreenshotDesc')}</span>
+                </div>
+                <div className="privacy-risk-item">
+                  <strong>{t(lang, 'privacyRiskChatTitle')}</strong>
+                  <span>{t(lang, 'privacyRiskChatDesc')}</span>
+                </div>
+                {onOpenSecurityGuide && (
+                  <button
+                    id="btn-share-open-security-guide"
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    style={{ alignSelf: 'flex-start' }}
+                    onClick={() => onOpenSecurityGuide()}
+                  >
+                    <ShieldCheck size={14} />
+                    <span>{t(lang, 'openSecurityGuideBtn')}</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

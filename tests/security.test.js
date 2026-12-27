@@ -12,17 +12,35 @@ import {
   isEncryptedBackupJson,
 } from '../src/sync/crypto.js';
 import {
+  ENCRYPTED_INDEX_KEY,
+  PIN_CONFIG_KEY,
+  PIN_PBKDF2_ITERATIONS,
+  disablePinLock,
+  hasPinLockEnabled,
+  isValidPin,
+  loadPrivacyMaskPref,
+  resetPinAndWipeLocalDevice,
+  savePrivacyMaskPref,
+  setupPinLock,
+  verifyPinAndUnlock,
+} from '../src/sync/devicePrivacy.js';
+import {
   addOrUpdateExpense,
   addOrUpdatePerson,
+  clearEncryptedIndexSession,
   cloneModelIntoNewDoc,
   createActivityDoc,
   initializeActivityMeta,
+  loadActivityIndex,
   markRoomRevoked,
   readModelFromDoc,
   seedDemoActivity,
+  setActivityHidden,
+  setEncryptedIndexSession,
   setFxRate,
   setMultipleFxRates,
   toggleTransferSettled,
+  upsertActivityIndex,
 } from '../src/sync/docModel.js';
 import { DEFAULT_RELAYS } from '../src/sync/syncManager.js';
 
@@ -337,5 +355,160 @@ describe('Security hardening (CSP, changelog, safe WhatsApp defaults, payment au
     expect(readModelFromDoc(peerDoc).activity.revokedAt).toBe(revokedAt);
     expect(readModelFromDoc(peerDoc).activity.revokedBy).toBe('Alice');
     expect(readModelFromDoc(peerDoc).expenses).toHaveLength(1);
+  });
+
+  it('includes a complete public SECURITY.md covering threat model, crypto, relays, retention, and leakage risks', () => {
+    const secDoc = fs.readFileSync(path.join(ROOT, 'SECURITY.md'), 'utf8');
+    expect(secDoc.trim().length).toBeGreaterThan(800);
+    expect(secDoc).toContain('192-bit');
+    expect(secDoc).toContain('crypto.getRandomValues');
+    expect(secDoc).toContain('AES-256-GCM');
+    expect(secDoc).toContain('PBKDF2');
+    for (const relay of DEFAULT_RELAYS) {
+      expect(secDoc).toContain(relay);
+    }
+    expect(secDoc).toContain('Metadata');
+    expect(secDoc).toContain('History');
+    expect(secDoc).toContain('Screenshots');
+    expect(secDoc).toContain('Chat');
+    expect(secDoc).toContain('SLA');
+  });
+
+  it('encrypts localStorage activity index under device PIN lock and supports unlock/disable/reset-wipe', async () => {
+    function createMockStorage() {
+      const map = new Map();
+      return {
+        get length() {
+          return map.size;
+        },
+        key(i) {
+          return [...map.keys()][i] ?? null;
+        },
+        getItem(k) {
+          return map.has(k) ? map.get(k) : null;
+        },
+        setItem(k, v) {
+          map.set(String(k), String(v));
+        },
+        removeItem(k) {
+          map.delete(String(k));
+        },
+      };
+    }
+
+    expect(PIN_PBKDF2_ITERATIONS).toBe(150000);
+    expect(isValidPin('2468')).toBe(true);
+    expect(isValidPin('123456')).toBe(true);
+    expect(isValidPin('123')).toBe(false);
+    expect(isValidPin('1234567')).toBe(false);
+    expect(isValidPin('abcd')).toBe(false);
+
+    const storage = createMockStorage();
+    const activities = [
+      {
+        roomId: 'room_alpha',
+        secretKey: 'SUPER_SECRET_ROOM_KEY_XYZ',
+        name: 'Private Macau Trip',
+        hidden: true,
+      },
+    ];
+    storage.setItem('splitledger_index_v1', JSON.stringify(activities));
+    storage.setItem('splitledger_sync_v1_room_alpha', '{"pendingSync":false}');
+    storage.setItem('splitledger_me_v1_room_alpha', 'p1');
+
+    expect(hasPinLockEnabled(storage)).toBe(false);
+    await setupPinLock('2468', activities, { storage, iterations: 10000, autoLockMinutes: 5 });
+    expect(hasPinLockEnabled(storage)).toBe(true);
+    expect(storage.getItem('splitledger_index_v1')).toBeNull();
+    expect(storage.getItem(PIN_CONFIG_KEY)).not.toContain('2468');
+    const encRaw = storage.getItem(ENCRYPTED_INDEX_KEY);
+    expect(encRaw).toBeTruthy();
+    expect(encRaw).not.toContain('Private Macau Trip');
+    expect(encRaw).not.toContain('SUPER_SECRET_ROOM_KEY_XYZ');
+
+    const bad = await verifyPinAndUnlock('9999', { storage });
+    expect(bad.ok).toBe(false);
+
+    const good = await verifyPinAndUnlock('2468', { storage });
+    expect(good.ok).toBe(true);
+    expect(good.activities).toHaveLength(1);
+    expect(good.activities[0].name).toBe('Private Macau Trip');
+    expect(good.activities[0].hidden).toBe(true);
+
+    const badDisable = await disablePinLock('1111', activities, { storage });
+    expect(badDisable.ok).toBe(false);
+    expect(hasPinLockEnabled(storage)).toBe(true);
+
+    const goodDisable = await disablePinLock('2468', activities, { storage });
+    expect(goodDisable.ok).toBe(true);
+    expect(hasPinLockEnabled(storage)).toBe(false);
+    expect(storage.getItem(ENCRYPTED_INDEX_KEY)).toBeNull();
+    expect(JSON.parse(storage.getItem('splitledger_index_v1'))[0].roomId).toBe('room_alpha');
+
+    savePrivacyMaskPref(true, storage);
+    expect(loadPrivacyMaskPref(storage)).toBe(true);
+    await setupPinLock('1357', activities, { storage, iterations: 10000 });
+    resetPinAndWipeLocalDevice(storage);
+    expect(hasPinLockEnabled(storage)).toBe(false);
+    expect(storage.getItem(ENCRYPTED_INDEX_KEY)).toBeNull();
+    expect(storage.getItem('splitledger_index_v1')).toBeNull();
+    expect(storage.getItem('splitledger_sync_v1_room_alpha')).toBeNull();
+    expect(storage.getItem('splitledger_me_v1_room_alpha')).toBeNull();
+    expect(loadPrivacyMaskPref(storage)).toBe(false);
+  });
+
+  it('preserves hidden flag on upsertActivityIndex and toggles it with setActivityHidden', () => {
+    const prevWindow = globalThis.window;
+    const map = new Map();
+    globalThis.window = {
+      localStorage: {
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => map.set(String(k), String(v)),
+        removeItem: (k) => map.delete(String(k)),
+      },
+    };
+    try {
+      clearEncryptedIndexSession();
+      upsertActivityIndex({
+        roomId: 'r_hide',
+        secretKey: 'k_hide',
+        name: 'Hidden Test',
+        baseCurrency: 'HKD',
+        peopleCount: 2,
+        expenseCount: 1,
+      });
+      expect(loadActivityIndex()[0].hidden).toBe(false);
+
+      setActivityHidden('r_hide', true);
+      expect(loadActivityIndex()[0].hidden).toBe(true);
+
+      // Updating sync/meta info must preserve hidden: true
+      upsertActivityIndex({
+        roomId: 'r_hide',
+        secretKey: 'k_hide',
+        name: 'Hidden Test Updated',
+        baseCurrency: 'HKD',
+        peopleCount: 3,
+        expenseCount: 2,
+      });
+      const updated = loadActivityIndex()[0];
+      expect(updated.name).toBe('Hidden Test Updated');
+      expect(updated.hidden).toBe(true);
+
+      // When locked (PIN enabled, no active session), loadActivityIndex returns []
+      map.set(
+        PIN_CONFIG_KEY,
+        JSON.stringify({ salt: 'abc', verifier: 'def', iterations: 10000 }),
+      );
+      clearEncryptedIndexSession();
+      expect(loadActivityIndex()).toEqual([]);
+
+      // Unlocked session reads from memory cache
+      setEncryptedIndexSession({}, [{ roomId: 'mem1', name: 'In Memory', hidden: false }]);
+      expect(loadActivityIndex()[0].roomId).toBe('mem1');
+      clearEncryptedIndexSession();
+    } finally {
+      globalThis.window = prevWindow;
+    }
   });
 });

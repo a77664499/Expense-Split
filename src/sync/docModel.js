@@ -3,6 +3,7 @@ import { deflateSync, inflateSync } from 'fflate';
 import { getDefaultRatesForBase } from '../core/currencies.js';
 import { getLocalIsoDate, maskPaymentValue, normalizeSafeHttpUrl } from '../core/utils.js';
 import { bytesToBase64Url, base64UrlToBytes } from './crypto.js';
+import { hasPinLockEnabled, saveEncryptedIndex } from './devicePrivacy.js';
 
 const INDEX_KEY = 'splitledger_index_v1';
 const DEVICE_KEY = 'splitledger_device_id_v1';
@@ -1186,7 +1187,48 @@ export function clearRoomSyncMeta(roomId) {
   }
 }
 
+let activePinAesKey = null;
+let cachedEncryptedIndex = null;
+let persistChain = Promise.resolve();
+
+export function setEncryptedIndexSession(aesKey, initialList = []) {
+  activePinAesKey = aesKey || null;
+  cachedEncryptedIndex = Array.isArray(initialList) ? [...initialList] : [];
+}
+
+export function clearEncryptedIndexSession() {
+  activePinAesKey = null;
+  cachedEncryptedIndex = null;
+}
+
+function saveActivityIndexList(list) {
+  const trimmed = (Array.isArray(list) ? list : []).slice(0, 50);
+  if (activePinAesKey) {
+    cachedEncryptedIndex = trimmed;
+    const keySnapshot = activePinAesKey;
+    persistChain = persistChain
+      .then(() => saveEncryptedIndex(keySnapshot, trimmed))
+      .catch(() => {});
+    return trimmed;
+  }
+  if (hasPinLockEnabled()) {
+    return [];
+  }
+  try {
+    window.localStorage.setItem(INDEX_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore
+  }
+  return trimmed;
+}
+
 export function loadActivityIndex() {
+  if (activePinAesKey) {
+    return [...(cachedEncryptedIndex || [])];
+  }
+  if (hasPinLockEnabled()) {
+    return [];
+  }
   try {
     const raw = window.localStorage.getItem(INDEX_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
@@ -1204,6 +1246,7 @@ export function upsertActivityIndex(entry) {
     const list = currentList.filter((item) => item.roomId !== entry.roomId);
     list.unshift({
       ...entry,
+      hidden: entry.hidden !== undefined ? Boolean(entry.hidden) : Boolean(existing?.hidden),
       pendingSync: entry.pendingSync !== undefined
         ? Boolean(entry.pendingSync)
         : existing?.pendingSync !== undefined
@@ -1216,9 +1259,30 @@ export function upsertActivityIndex(entry) {
           : syncMeta.lastSyncedAt,
       updatedAt: new Date().toISOString(),
     });
-    window.localStorage.setItem(INDEX_KEY, JSON.stringify(list.slice(0, 50)));
+    saveActivityIndexList(list);
   } catch {
     // ignore
+  }
+}
+
+export function setActivityHidden(roomId, hidden) {
+  try {
+    const list = loadActivityIndex();
+    let changed = false;
+    const next = list.map((item) => {
+      if (item.roomId !== roomId) return item;
+      changed = true;
+      return {
+        ...item,
+        hidden: Boolean(hidden),
+      };
+    });
+    if (changed) {
+      return saveActivityIndexList(next);
+    }
+    return list;
+  } catch {
+    return [];
   }
 }
 
@@ -1236,7 +1300,7 @@ export function updateActivityIndexSyncState(roomId, { pendingSync, lastSyncedAt
       };
     });
     if (changed) {
-      window.localStorage.setItem(INDEX_KEY, JSON.stringify(next));
+      saveActivityIndexList(next);
     }
   } catch {
     // ignore
@@ -1246,7 +1310,7 @@ export function updateActivityIndexSyncState(roomId, { pendingSync, lastSyncedAt
 export function removeFromActivityIndex(roomId) {
   try {
     const list = loadActivityIndex().filter((item) => item.roomId !== roomId);
-    window.localStorage.setItem(INDEX_KEY, JSON.stringify(list));
+    saveActivityIndexList(list);
     clearRoomSyncMeta(roomId);
     setRememberedIdentity(roomId, '');
   } catch {

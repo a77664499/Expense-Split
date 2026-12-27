@@ -60,9 +60,11 @@ export default function ActivityRoom({
   syncStatus,
   identityId,
   roomReady = true,
+  isEphemeral = false,
   autoOpenShare = false,
   onClearAutoOpenShare,
   onRotateRoomKey,
+  onOpenSecurityGuide,
   onSelectIdentity,
   onSyncNow,
   onBackToLobby,
@@ -560,6 +562,12 @@ export default function ActivityRoom({
             </div>
           ) : null}
 
+          {isEphemeral && (
+            <div className="info-banner" id="banner-ephemeral-room" role="status">
+              <span>{t(lang, 'ephemeralRoomBanner')}</span>
+            </div>
+          )}
+
           {model.activity.isDemo && (
             <div className="info-banner">
               <span>{t(lang, 'demoBanner')}</span>
@@ -725,6 +733,7 @@ export default function ActivityRoom({
             setShareModalOpen(false);
             await onRotateRoomKey(actorName);
           } : undefined}
+          onOpenSecurityGuide={onOpenSecurityGuide}
           onClose={() => {
             setShareModalOpen(false);
             setJustRotatedBanner(false);
@@ -739,6 +748,7 @@ export default function ActivityRoom({
           syncStatus={syncStatus}
           onSyncNow={onSyncNow}
           onCopySnapshot={handleQuickCopySnapshot}
+          onOpenSecurityGuide={onOpenSecurityGuide}
           snapshotCopied={snapshotCopied}
           onClose={() => setSyncModalOpen(false)}
         />
