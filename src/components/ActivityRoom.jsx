@@ -25,10 +25,12 @@ import {
   purgeExpense,
   removeExpense,
   removePerson,
+  removeProxyGroup,
   removeProxyRule,
   restoreExpense,
   setFxRate,
   setMultipleFxRates,
+  setProxyGroup,
   setProxyRule,
   toggleTransferSettled,
   updateActivityMeta,
@@ -459,6 +461,8 @@ export default function ActivityRoom({
               onRemovePerson={(personId) => removePerson(doc, personId, actorName)}
               onSetProxy={(covered, proxy) => setProxyRule(doc, covered, proxy, actorName)}
               onRemoveProxy={(covered) => removeProxyRule(doc, covered, actorName)}
+              onSetProxyGroup={(payerId, coveredIds) => setProxyGroup(doc, payerId, coveredIds, actorName)}
+              onRemoveProxyGroup={(payerId) => removeProxyGroup(doc, payerId, actorName)}
               onSetFxRate={(code, rate) => setFxRate(doc, code, rate, actorName)}
               onBatchSetFxRates={(rates) => setMultipleFxRates(doc, rates, actorName)}
               onChangeBaseCurrency={(base) => updateActivityMeta(doc, { baseCurrency: base }, actorName)}

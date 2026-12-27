@@ -70,13 +70,18 @@ export function buildWhatsAppSummary(report, model, options = {}) {
         ? `（由 ${row.proxyPayerName} 代付）`
         : ` (covered by ${row.proxyPayerName})`
       : '';
+    const coversNote = row.coveredPersonNames?.length
+      ? isZh
+        ? `（已含代付：${row.coveredPersonNames.join('、')}）`
+        : ` (covers ${row.coveredPersonNames.join(', ')})`
+      : '';
     const netText =
       row.netMinor === 0
         ? isZh
           ? '已平'
           : 'Settled'
         : formatMoney(row.netMinor, base, { signed: true });
-    lines.push(`${row.personName}: ${netText}${proxyNote}`);
+    lines.push(`${row.personName}: ${netText}${proxyNote}${coversNote}`);
   }
 
   if (shareUrl) {
@@ -170,7 +175,7 @@ export function buildReportCsv(report, model) {
 
   rows.push([]);
   rows.push(['Final Balance by Person']);
-  rows.push(['Person', 'Original Share', 'Paid', 'Final Responsibility', 'Net Balance', 'Status', 'Proxy Payer']);
+  rows.push(['Person', 'Original Share', 'Paid', 'Final Responsibility', 'Net Balance', 'Status', 'Proxy Payer', 'Covers']);
   for (const row of report.balanceRows) {
     rows.push([
       row.personName,
@@ -180,6 +185,7 @@ export function buildReportCsv(report, model) {
       minorToMajorNumber(row.netMinor, base).toFixed(2),
       row.status,
       row.proxyPayerName || '',
+      (row.coveredPersonNames || []).join(', '),
     ]);
   }
 

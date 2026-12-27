@@ -1,12 +1,13 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
+  Check,
   ChevronDown,
   ChevronUp,
   Plus,
   RefreshCw,
   RotateCcw,
   Trash2,
+  X,
 } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import {
@@ -25,6 +26,8 @@ export default function PeopleFxTab({
   onRemovePerson,
   onSetProxy,
   onRemoveProxy,
+  onSetProxyGroup,
+  onRemoveProxyGroup,
   onSetFxRate,
   onBatchSetFxRates,
   onChangeBaseCurrency,
@@ -32,9 +35,10 @@ export default function PeopleFxTab({
   const [newName, setNewName] = useState('');
   const [memberError, setMemberError] = useState('');
 
-  const [coveredId, setCoveredId] = useState('');
   const [proxyPayerId, setProxyPayerId] = useState('');
+  const [selectedCoveredIds, setSelectedCoveredIds] = useState([]);
   const [proxyError, setProxyError] = useState('');
+  const proxyBuilderRef = useRef(null);
 
   const [fetchingFx, setFetchingFx] = useState(false);
   const [fxNotice, setFxNotice] = useState('');
@@ -43,6 +47,57 @@ export default function PeopleFxTab({
   const baseCurrency = model.activity.baseCurrency || 'HKD';
   const people = model.people || [];
   const namesMap = new Map(people.map((p) => [p.id, p.name]));
+
+  const {
+    orderMap,
+    existingPayerByCovered,
+    existingCoveredByPayer,
+    proxyGroups,
+  } = useMemo(() => {
+    const order = new Map(people.map((p, idx) => [p.id, idx]));
+    const byCovered = new Map();
+    const byPayer = new Map();
+    for (const rule of model.proxyRules || []) {
+      byCovered.set(rule.coveredPersonId, rule.proxyPayerId);
+      if (!byPayer.has(rule.proxyPayerId)) {
+        byPayer.set(rule.proxyPayerId, []);
+      }
+      byPayer.get(rule.proxyPayerId).push(rule.coveredPersonId);
+    }
+    for (const list of byPayer.values()) {
+      list.sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999));
+    }
+    const groups = [...byPayer.entries()]
+      .sort(([a], [b]) => (order.get(a) ?? 999) - (order.get(b) ?? 999))
+      .map(([payerId, coveredIds]) => {
+        let ultimatePayerName = '';
+        if (byCovered.has(payerId)) {
+          const seen = new Set([payerId]);
+          let curr = payerId;
+          while (byCovered.has(curr)) {
+            const next = byCovered.get(curr);
+            if (seen.has(next)) break;
+            seen.add(next);
+            curr = next;
+          }
+          if (curr !== payerId) {
+            ultimatePayerName = namesMap.get(curr) || curr;
+          }
+        }
+        return {
+          payerId,
+          payerName: namesMap.get(payerId) || payerId,
+          coveredIds,
+          ultimatePayerName,
+        };
+      });
+    return {
+      orderMap: order,
+      existingPayerByCovered: byCovered,
+      existingCoveredByPayer: byPayer,
+      proxyGroups: groups,
+    };
+  }, [people, model.proxyRules]);
 
   const handleAddMember = (e) => {
     e.preventDefault();
@@ -73,25 +128,101 @@ export default function PeopleFxTab({
     onRemovePerson(person.id);
   };
 
-  const handleAddProxy = () => {
-    if (!coveredId || !proxyPayerId) return;
-    if (coveredId === proxyPayerId) {
-      setProxyError(t(lang, 'proxySelfError'));
+  const applyProxyGroup = (payerId, nextCoveredIds) => {
+    if (onSetProxyGroup) {
+      onSetProxyGroup(payerId, nextCoveredIds);
       return;
     }
-    const nextRules = [
-      ...model.proxyRules.filter((r) => r.coveredPersonId !== coveredId),
-      { coveredPersonId: coveredId, proxyPayerId },
+    const prevIds = existingCoveredByPayer.get(payerId) || [];
+    const nextSet = new Set(nextCoveredIds);
+    prevIds.forEach((id) => {
+      if (!nextSet.has(id)) onRemoveProxy(id);
+    });
+    nextCoveredIds.forEach((id) => onSetProxy(id, payerId));
+  };
+
+  const deleteProxyGroup = (payerId) => {
+    if (onRemoveProxyGroup) {
+      onRemoveProxyGroup(payerId);
+      return;
+    }
+    (existingCoveredByPayer.get(payerId) || []).forEach((id) => onRemoveProxy(id));
+  };
+
+  const handleSelectPayer = (nextId) => {
+    setProxyPayerId(nextId);
+    setProxyError('');
+    setSelectedCoveredIds(nextId ? [...(existingCoveredByPayer.get(nextId) || [])] : []);
+  };
+
+  const buildCandidateRules = (payerId, coveredIds) => {
+    const coveredSet = new Set(coveredIds);
+    const base = (model.proxyRules || []).filter(
+      (r) => r.proxyPayerId !== payerId && !coveredSet.has(r.coveredPersonId),
+    );
+    return [
+      ...base,
+      ...coveredIds.map((coveredPersonId) => ({ coveredPersonId, proxyPayerId: payerId })),
     ];
+  };
+
+  const wouldCauseCycle = (candidateCoveredId) => {
+    if (!proxyPayerId || candidateCoveredId === proxyPayerId) return true;
+    const candidateCovered = [...new Set([...selectedCoveredIds, candidateCoveredId])];
+    const candidateRules = buildCandidateRules(proxyPayerId, candidateCovered);
+    try {
+      validateProxyRules(people, candidateRules);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
+  const toggleCovered = (personId) => {
+    setProxyError('');
+    if (selectedCoveredIds.includes(personId)) {
+      setSelectedCoveredIds((prev) => prev.filter((id) => id !== personId));
+      return;
+    }
+    if (wouldCauseCycle(personId)) {
+      setProxyError(t(lang, 'proxyCycleError'));
+      return;
+    }
+    setSelectedCoveredIds((prev) => [...prev, personId]);
+  };
+
+  const handleSaveProxyGroup = () => {
+    if (!proxyPayerId) return;
+    const nextRules = buildCandidateRules(proxyPayerId, selectedCoveredIds);
     try {
       validateProxyRules(people, nextRules);
       setProxyError('');
-      onSetProxy(coveredId, proxyPayerId);
-      setCoveredId('');
+      applyProxyGroup(proxyPayerId, selectedCoveredIds);
       setProxyPayerId('');
+      setSelectedCoveredIds([]);
     } catch {
       setProxyError(t(lang, 'proxyCycleError'));
     }
+  };
+
+  const handleEditGroup = (payerId) => {
+    handleSelectPayer(payerId);
+    proxyBuilderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const handleRemoveSingleCovered = (coveredId) => {
+    onRemoveProxy(coveredId);
+    setSelectedCoveredIds((prev) => prev.filter((id) => id !== coveredId));
+    setProxyError('');
+  };
+
+  const handleRemoveGroup = (payerId) => {
+    deleteProxyGroup(payerId);
+    if (proxyPayerId === payerId) {
+      setProxyPayerId('');
+      setSelectedCoveredIds([]);
+    }
+    setProxyError('');
   };
 
   const handleFetchLive = async () => {
@@ -207,83 +338,222 @@ export default function PeopleFxTab({
             {t(lang, 'proxyDesc')}
           </p>
 
-          <div className="proxy-form-row">
-            <div className="field">
-              <label htmlFor="proxy-covered">{t(lang, 'coveredPersonLabel')}</label>
-              <select
-                id="proxy-covered"
-                className="select"
-                value={coveredId}
-                onChange={(e) => setCoveredId(e.target.value)}
-              >
-                <option value="">—</option>
-                {people.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="proxy-payer">{t(lang, 'proxyPayerLabel')}</label>
-              <select
-                id="proxy-payer"
-                className="select"
-                value={proxyPayerId}
-                onChange={(e) => setProxyPayerId(e.target.value)}
-              >
-                <option value="">—</option>
-                {people.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <button
-              id="btn-add-proxy"
-              type="button"
-              className="btn btn-primary"
-              disabled={!coveredId || !proxyPayerId}
-              onClick={handleAddProxy}
-            >
-              <Plus size={16} />
-              {t(lang, 'addProxyBtn')}
-            </button>
-          </div>
+          {(() => {
+            const existingForPayer = proxyPayerId ? (existingCoveredByPayer.get(proxyPayerId) || []) : [];
+            const sortedSelectedIds = [...selectedCoveredIds].sort(
+              (a, b) => (orderMap.get(a) ?? 999) - (orderMap.get(b) ?? 999),
+            );
+            const selectedNames = sortedSelectedIds.map((id) => namesMap.get(id) || id);
+            const reassignedNames = sortedSelectedIds
+              .filter((id) => {
+                const prev = existingPayerByCovered.get(id);
+                return prev && prev !== proxyPayerId;
+              })
+              .map((id) => namesMap.get(id) || id);
+            const payerName = proxyPayerId ? (namesMap.get(proxyPayerId) || proxyPayerId) : '';
+            const otherMembers = people.filter((p) => p.id !== proxyPayerId);
+            const isEditingExisting = existingForPayer.length > 0;
+            const isClearingExisting = Boolean(proxyPayerId) && selectedCoveredIds.length === 0 && isEditingExisting;
 
-          {proxyError && (
-            <div className="error-box" style={{ marginBottom: 12 }}>
-              {proxyError}
-            </div>
-          )}
+            return (
+              <div className="proxy-builder" ref={proxyBuilderRef}>
+                <div className="field">
+                  <label htmlFor="proxy-payer">{t(lang, 'proxyPayerStepLabel')}</label>
+                  <select
+                    id="proxy-payer"
+                    className="select"
+                    value={proxyPayerId}
+                    onChange={(e) => handleSelectPayer(e.target.value)}
+                  >
+                    <option value="">{t(lang, 'proxyPayerPlaceholder')}</option>
+                    {people.map((p) => {
+                      const count = existingCoveredByPayer.get(p.id)?.length || 0;
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {count > 0
+                            ? t(lang, 'proxyPayerOptionWithCount', { name: p.name, n: count })
+                            : p.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
 
-          {model.proxyRules.length === 0 ? (
+                <div className="field">
+                  <span className="field-label">{t(lang, 'proxyCoveredStepLabel')}</span>
+                  {people.length < 2 ? (
+                    <p className="proxy-empty-hint">{t(lang, 'proxyNoOtherMembers')}</p>
+                  ) : !proxyPayerId ? (
+                    <p className="proxy-empty-hint">{t(lang, 'proxySelectPayerFirst')}</p>
+                  ) : (
+                    <div className="chip-group" role="group" aria-label={t(lang, 'proxyCoveredStepLabel')}>
+                      {otherMembers.map((p) => {
+                        const isSelected = selectedCoveredIds.includes(p.id);
+                        const currentOtherPayerId = existingPayerByCovered.get(p.id);
+                        const coveredByOther = Boolean(currentOtherPayerId && currentOtherPayerId !== proxyPayerId);
+                        const blockedCycle = !isSelected && wouldCauseCycle(p.id);
+
+                        return (
+                          <button
+                            key={p.id}
+                            id={`proxy-chip-${p.id}`}
+                            type="button"
+                            className={`choice-chip ${isSelected ? 'selected' : ''} ${blockedCycle ? 'proxy-chip-disabled' : ''}`}
+                            disabled={blockedCycle}
+                            aria-pressed={isSelected}
+                            onClick={() => toggleCovered(p.id)}
+                          >
+                            {isSelected && <Check size={14} />}
+                            <span>{p.name}</span>
+                            {blockedCycle && (
+                              <span className="proxy-chip-sub">({t(lang, 'proxyCycleTag')})</span>
+                            )}
+                            {!blockedCycle && coveredByOther && (
+                              <span className="proxy-chip-sub">
+                                ({t(lang, 'proxyCurrentOtherTag', {
+                                  name: namesMap.get(currentOtherPayerId) || currentOtherPayerId,
+                                })})
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {proxyPayerId && selectedCoveredIds.length > 0 && (
+                  <div className="preview-box proxy-preview-box" id="proxy-preview-box">
+                    <span>
+                      {t(lang, 'proxyPreviewText', {
+                        payer: payerName,
+                        covered: selectedNames.join(lang === 'zh-HK' ? '、' : ', '),
+                        n: selectedCoveredIds.length,
+                      })}
+                    </span>
+                  </div>
+                )}
+
+                {proxyPayerId && reassignedNames.length > 0 && (
+                  <p className="proxy-reassign-note">
+                    {t(lang, 'proxyReassignHint', {
+                      names: reassignedNames.join(lang === 'zh-HK' ? '、' : ', '),
+                      payer: payerName,
+                    })}
+                  </p>
+                )}
+
+                {proxyError && (
+                  <div className="error-box">
+                    {proxyError}
+                  </div>
+                )}
+
+                {proxyPayerId && (
+                  <div className="proxy-builder-actions">
+                    <button
+                      id="btn-save-proxy-group"
+                      type="button"
+                      className={`btn ${isClearingExisting ? 'btn-danger' : 'btn-primary'}`}
+                      disabled={selectedCoveredIds.length === 0 && !isEditingExisting}
+                      onClick={handleSaveProxyGroup}
+                    >
+                      {isClearingExisting ? <Trash2 size={15} /> : <Check size={16} />}
+                      {isClearingExisting
+                        ? t(lang, 'proxyClearGroupBtn', { payer: payerName })
+                        : isEditingExisting
+                          ? t(lang, 'proxyUpdateGroupBtn', { n: selectedCoveredIds.length })
+                          : t(lang, 'proxySaveGroupBtn', { n: selectedCoveredIds.length })}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleSelectPayer('')}
+                    >
+                      {t(lang, 'cancel')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {proxyGroups.length === 0 ? (
             <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-400)' }}>
               {t(lang, 'noProxies')}
             </p>
           ) : (
-            model.proxyRules.map((rule) => (
-              <div key={rule.coveredPersonId} className="proxy-rule-item">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <span>
-                    {t(lang, 'proxyRuleText', {
-                      covered: namesMap.get(rule.coveredPersonId) || rule.coveredPersonId,
-                      proxy: namesMap.get(rule.proxyPayerId) || rule.proxyPayerId,
-                    })}
-                  </span>
-                  <ArrowRight size={14} style={{ color: 'var(--ink-400)' }} />
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-icon"
-                  onClick={() => onRemoveProxy(rule.coveredPersonId)}
-                  aria-label={t(lang, 'delete')}
-                >
-                  <Trash2 size={15} style={{ color: 'var(--danger-600)' }} />
-                </button>
+            <div>
+              <div className="proxy-groups-heading">{t(lang, 'proxyActiveGroupsTitle')}</div>
+              <div className="proxy-group-list">
+                {proxyGroups.map((group) => (
+                  <div
+                    key={group.payerId}
+                    className={`proxy-group-card ${proxyPayerId === group.payerId ? 'editing' : ''}`}
+                    data-proxy-payer={group.payerName}
+                  >
+                    <div className="proxy-group-header">
+                      <div className="proxy-group-payer">
+                        <span className="avatar-dot">
+                          {group.payerName.slice(0, 2).toUpperCase()}
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="proxy-group-payer-name">{group.payerName}</div>
+                          <div className="proxy-group-sub">
+                            <span>{t(lang, 'proxyGroupPaysFor')}</span>
+                            <span className="badge badge-navy num">
+                              {t(lang, 'proxyGroupCount', { n: group.coveredIds.length })}
+                            </span>
+                            {group.ultimatePayerName && (
+                              <span className="badge badge-ice badge-wrap">
+                                {t(lang, 'proxyChainNote', { name: group.ultimatePayerName })}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="proxy-group-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleEditGroup(group.payerId)}
+                        >
+                          {t(lang, 'proxyEditGroupBtn')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon"
+                          onClick={() => handleRemoveGroup(group.payerId)}
+                          aria-label={t(lang, 'proxyRemoveGroupLabel', { payer: group.payerName })}
+                          title={t(lang, 'proxyRemoveGroupLabel', { payer: group.payerName })}
+                        >
+                          <Trash2 size={15} style={{ color: 'var(--danger-600)' }} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="proxy-covered-chips">
+                      {group.coveredIds.map((coveredId) => {
+                        const coveredName = namesMap.get(coveredId) || coveredId;
+                        return (
+                          <span key={coveredId} className="proxy-covered-pill">
+                            <span>{coveredName}</span>
+                            <button
+                              type="button"
+                              className="proxy-covered-remove"
+                              onClick={() => handleRemoveSingleCovered(coveredId)}
+                              aria-label={t(lang, 'proxyRemovePersonLabel', { name: coveredName })}
+                              title={t(lang, 'proxyRemovePersonLabel', { name: coveredName })}
+                            >
+                              <X size={13} />
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))
+            </div>
           )}
         </div>
       </div>

@@ -538,6 +538,7 @@ export function buildActivityReport(model, options = {}) {
     status: row.netMinor > 0 ? 'Receivable' : row.netMinor < 0 ? 'Payable' : 'Settled',
   }));
 
+  const balanceById = new Map(balanceRows.map((row) => [row.personId, row]));
   const transferRows = settlement.transfers.map((tr) => {
     const toPerson = personMap.get(tr.toPersonId) || {};
     const key = transferKey(tr);
@@ -546,6 +547,8 @@ export function buildActivityReport(model, options = {}) {
       key,
       fromName: namesMap.get(tr.fromPersonId) || '',
       toName: namesMap.get(tr.toPersonId) || '',
+      fromCoveredNames: balanceById.get(tr.fromPersonId)?.coveredPersonNames || [],
+      toCoveredNames: balanceById.get(tr.toPersonId)?.coveredPersonNames || [],
       toFpsId: toPerson.fpsId || '',
       toPaymeUrl: toPerson.paymeUrl || '',
       isSettled: Boolean(model.settledTransfers?.[key]?.paid),

@@ -268,4 +268,69 @@ describe('Calculator — splitting modes & proxy validation', () => {
     expect(row.allocationDetails.reduce((s, a) => s + a.shareMinor, 0)).toBe(35067);
     expect(row.allocationDetails.find((a) => a.personId === 'c1').weight).toBe(0.5);
   });
+
+  it('allows one proxy payer (stephen) to cover multiple family members (helen, child 1, Child 2)', () => {
+    const familyModel = {
+      activity: {
+        id: 'act_family',
+        name: 'Family Trip',
+        date: '2026-12-28',
+        baseCurrency: 'HKD',
+        coordinatorPersonId: 'peter',
+        settlementMode: 'coordinator',
+      },
+      people: [
+        { id: 'stephen', name: 'stephen', order: 1 },
+        { id: 'helen', name: 'helen', order: 2 },
+        { id: 'peter', name: 'peter', order: 3 },
+        { id: 'tom', name: 'tom', order: 4 },
+        { id: 'c1', name: 'child 1', order: 5 },
+        { id: 'c2', name: 'Child 2', order: 6 },
+      ],
+      expenses: [
+        {
+          id: 'bf',
+          date: '2026-12-28',
+          description: '早餐',
+          originalCurrency: 'RMB',
+          originalAmountMinor: 30000,
+          settledBaseMinor: 35067,
+          payerId: 'peter',
+          participantIds: ['stephen', 'helen', 'peter', 'tom', 'c1', 'c2'],
+          splitMode: 'weights',
+          weights: { stephen: 1, helen: 1, peter: 1, tom: 1, c1: 0.5, c2: 0.5 },
+        },
+      ],
+      proxyRules: [
+        { coveredPersonId: 'helen', proxyPayerId: 'stephen' },
+        { coveredPersonId: 'c1', proxyPayerId: 'stephen' },
+        { coveredPersonId: 'c2', proxyPayerId: 'stephen' },
+      ],
+      fxRates: {},
+    };
+
+    const report = buildActivityReport(familyModel);
+    expect(report.summary.reconciled).toBe(true);
+    const byId = Object.fromEntries(report.balanceRows.map((r) => [r.personId, r]));
+
+    expect(byId.stephen.coveredPersonIds).toEqual(['helen', 'c1', 'c2']);
+    expect(byId.stephen.coveredPersonNames).toEqual(['helen', 'child 1', 'Child 2']);
+    const expectedFamilyShare =
+      byId.stephen.originalShareMinor +
+      byId.helen.originalShareMinor +
+      byId.c1.originalShareMinor +
+      byId.c2.originalShareMinor;
+    expect(byId.stephen.finalResponsibilityMinor).toBe(expectedFamilyShare);
+    expect(byId.stephen.netMinor).toBe(-expectedFamilyShare);
+
+    expect(byId.helen.netMinor).toBe(0);
+    expect(byId.c1.netMinor).toBe(0);
+    expect(byId.c2.netMinor).toBe(0);
+
+    const stephenTransfer = report.transferRows.find((tr) => tr.fromPersonId === 'stephen');
+    expect(stephenTransfer).toBeDefined();
+    expect(stephenTransfer.toPersonId).toBe('peter');
+    expect(stephenTransfer.amountMinor).toBe(expectedFamilyShare);
+    expect(stephenTransfer.fromCoveredNames).toEqual(['helen', 'child 1', 'Child 2']);
+  });
 });

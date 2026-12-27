@@ -147,4 +147,43 @@ describe('Export utilities', () => {
     expect(csv).toContain(',weights,—,');
     expect(csv).toContain('Karina (1x): 233.78; Alice (0.5x): 116.89');
   });
+
+  it('includes multi-person proxy coverage in WhatsApp summary and CSV Covers column', () => {
+    const familyModel = {
+      ...sampleModel,
+      people: [
+        { id: 'stephen', name: 'Stephen', order: 1, fpsId: '', paymeUrl: '' },
+        { id: 'helen', name: 'Helen', order: 2, fpsId: '', paymeUrl: '' },
+        { id: 'c1', name: 'Child 1', order: 3, fpsId: '', paymeUrl: '' },
+        { id: 'c2', name: 'Child 2', order: 4, fpsId: '', paymeUrl: '' },
+      ],
+      expenses: [
+        {
+          id: 'e_fam',
+          date: '2026-12-28',
+          description: 'Dinner',
+          originalCurrency: 'HKD',
+          originalAmountMinor: 40000,
+          payerId: 'stephen',
+          participantIds: ['stephen', 'helen', 'c1', 'c2'],
+          splitMode: 'equal',
+        },
+      ],
+      proxyRules: [
+        { coveredPersonId: 'helen', proxyPayerId: 'stephen' },
+        { coveredPersonId: 'c1', proxyPayerId: 'stephen' },
+        { coveredPersonId: 'c2', proxyPayerId: 'stephen' },
+      ],
+    };
+    const report = buildActivityReport(familyModel);
+    const zh = buildWhatsAppSummary(report, familyModel, { lang: 'zh-HK' });
+    expect(zh).toContain('（已含代付：Helen、Child 1、Child 2）');
+
+    const en = buildWhatsAppSummary(report, familyModel, { lang: 'en' });
+    expect(en).toContain('(covers Helen, Child 1, Child 2)');
+
+    const csv = buildReportCsv(report, familyModel);
+    expect(csv).toContain('Proxy Payer,Covers');
+    expect(csv).toContain('"Helen, Child 1, Child 2"');
+  });
 });

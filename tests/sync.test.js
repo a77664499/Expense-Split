@@ -21,9 +21,12 @@ import {
   purgeExpense,
   readModelFromDoc,
   removeExpense,
+  removeProxyGroup,
   restoreExpense,
   saveRoomSyncMeta,
   setFxRate,
+  setProxyGroup,
+  setProxyRule,
   updateActivityIndexSyncState,
   upsertActivityIndex,
 } from '../src/sync/docModel.js';
@@ -270,5 +273,68 @@ describe('Environment detection & persistent room sync metadata', () => {
       if (prevWindow === undefined) delete globalThis.window;
       else globalThis.window = prevWindow;
     }
+  });
+});
+
+describe('Multi-person family proxy groups (setProxyGroup / removeProxyGroup / CRDT merge)', () => {
+  function createFamilyDoc() {
+    const doc = createActivityDoc();
+    initializeActivityMeta(doc, {
+      id: 'room_family',
+      name: 'Family Trip',
+      date: '2026-12-28',
+      baseCurrency: 'HKD',
+      initialMembers: [
+        { id: 'stephen', name: 'Stephen' },
+        { id: 'helen', name: 'Helen' },
+        { id: 'c1', name: 'Child 1' },
+        { id: 'c2', name: 'Child 2' },
+        { id: 'peter', name: 'Peter' },
+      ],
+    });
+    return doc;
+  }
+
+  it('sets multiple covered members atomically, updates selection, reassigns from another payer, and removes group', () => {
+    const doc = createFamilyDoc();
+    // Initial rule where Peter covers Child 2
+    setProxyRule(doc, 'c2', 'peter', 'Peter');
+    // Assign Stephen to cover Helen, Child 1, and reassign Child 2 (also ignores self)
+    setProxyGroup(doc, 'stephen', ['stephen', 'helen', 'c1', 'c2'], 'Stephen');
+    let rules = readModelFromDoc(doc).proxyRules;
+    expect(rules.filter((r) => r.proxyPayerId === 'stephen').map((r) => r.coveredPersonId).sort()).toEqual([
+      'c1',
+      'c2',
+      'helen',
+    ]);
+    expect(rules.filter((r) => r.proxyPayerId === 'peter')).toHaveLength(0);
+
+    // Update Stephen's group to drop Child 2
+    setProxyGroup(doc, 'stephen', ['helen', 'c1'], 'Stephen');
+    rules = readModelFromDoc(doc).proxyRules;
+    expect(rules.map((r) => r.coveredPersonId).sort()).toEqual(['c1', 'helen']);
+
+    // Remove entire group
+    removeProxyGroup(doc, 'stephen', 'Stephen');
+    expect(readModelFromDoc(doc).proxyRules).toHaveLength(0);
+  });
+
+  it('merges concurrent proxy additions for different children under the same payer across offline devices', () => {
+    const docA = createFamilyDoc();
+    const docB = createActivityDoc();
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
+
+    setProxyGroup(docA, 'stephen', ['helen', 'c1'], 'Stephen');
+    setProxyRule(docB, 'c2', 'stephen', 'Helen');
+
+    const updateA = Y.encodeStateAsUpdate(docA);
+    const updateB = Y.encodeStateAsUpdate(docB);
+    Y.applyUpdate(docA, updateB, 'remote');
+    Y.applyUpdate(docB, updateA, 'remote');
+
+    const idsA = readModelFromDoc(docA).proxyRules.map((r) => r.coveredPersonId).sort();
+    const idsB = readModelFromDoc(docB).proxyRules.map((r) => r.coveredPersonId).sort();
+    expect(idsA).toEqual(['c1', 'c2', 'helen']);
+    expect(idsB).toEqual(['c1', 'c2', 'helen']);
   });
 });

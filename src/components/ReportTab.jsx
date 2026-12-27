@@ -224,6 +224,11 @@ export default function ReportTab({
                           ? t(lang, 'transferPayout')
                           : t(lang, 'transferDirect')}
                     </span>
+                    {tr.type !== 'payout' && tr.fromCoveredNames?.length > 0 && (
+                      <span className="badge badge-ice badge-wrap">
+                        {t(lang, 'transferIncludesProxy', { names: tr.fromCoveredNames.join(', ') })}
+                      </span>
+                    )}
                     {tr.toFpsId && (
                       <button
                         type="button"
@@ -300,7 +305,7 @@ export default function ReportTab({
                     )}
                     {row.coveredPersonNames.length > 0 && (
                       <div className="exp-sub-badges">
-                        <span className="badge badge-navy">
+                        <span className="badge badge-navy badge-wrap">
                           {t(lang, 'coversTag', { names: row.coveredPersonNames.join(', ') })}
                         </span>
                       </div>

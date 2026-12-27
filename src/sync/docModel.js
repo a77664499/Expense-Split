@@ -358,6 +358,55 @@ export function removeProxyRule(doc, coveredPersonId, actor = '') {
   });
 }
 
+export function setProxyGroup(doc, proxyPayerId, coveredPersonIds, actor = '') {
+  if (!proxyPayerId) return;
+  const now = new Date().toISOString();
+  const desired = [...new Set((coveredPersonIds || []).filter((id) => id && id !== proxyPayerId))];
+  const desiredSet = new Set(desired);
+
+  mutateDoc(doc, ({ meta, people, proxies, auditLog }) => {
+    const toRemove = [];
+    proxies.forEach((val, key) => {
+      if (val?.proxyPayerId === proxyPayerId && !desiredSet.has(key)) {
+        toRemove.push(key);
+      }
+    });
+    for (const key of toRemove) {
+      proxies.delete(key);
+    }
+    for (const coveredId of desired) {
+      proxies.set(coveredId, { coveredPersonId: coveredId, proxyPayerId, updatedAt: now });
+    }
+    meta.set('updatedAt', now);
+    const pName = people.get(proxyPayerId)?.name || proxyPayerId;
+    if (desired.length > 0) {
+      const coveredNames = desired.map((id) => people.get(id)?.name || id);
+      pushAudit(auditLog, actor, 'SET_PROXY_GROUP', `${pName} ← ${coveredNames.join(', ')}`);
+    } else if (toRemove.length > 0) {
+      pushAudit(auditLog, actor, 'REMOVE_PROXY_GROUP', pName);
+    }
+  });
+}
+
+export function removeProxyGroup(doc, proxyPayerId, actor = '') {
+  if (!proxyPayerId) return;
+  mutateDoc(doc, ({ meta, people, proxies, auditLog }) => {
+    const toRemove = [];
+    proxies.forEach((val, key) => {
+      if (val?.proxyPayerId === proxyPayerId) {
+        toRemove.push(key);
+      }
+    });
+    if (toRemove.length === 0) return;
+    for (const key of toRemove) {
+      proxies.delete(key);
+    }
+    meta.set('updatedAt', new Date().toISOString());
+    const pName = people.get(proxyPayerId)?.name || proxyPayerId;
+    pushAudit(auditLog, actor, 'REMOVE_PROXY_GROUP', pName);
+  });
+}
+
 export function setFxRate(doc, currencyCode, rate, actor = '') {
   const code = String(currencyCode || '').toUpperCase();
   const num = Number(rate);
