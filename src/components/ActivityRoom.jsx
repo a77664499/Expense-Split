@@ -35,6 +35,7 @@ import {
   setProxyGroup,
   setProxyRule,
   toggleTransferSettled,
+  transferProxyGroupPayer,
   updateActivityMeta,
 } from '../sync/docModel.js';
 import { detectInAppBrowser, dismissBanner, isDismissedBanner } from '../sync/envCheck.js';
@@ -465,6 +466,9 @@ export default function ActivityRoom({
               onRemoveProxy={(covered) => removeProxyRule(doc, covered, actorName)}
               onSetProxyGroup={(payerId, coveredIds) => setProxyGroup(doc, payerId, coveredIds, actorName)}
               onRemoveProxyGroup={(payerId) => removeProxyGroup(doc, payerId, actorName)}
+              onTransferProxyPayer={(oldPayerId, newPayerId) =>
+                transferProxyGroupPayer(doc, oldPayerId, newPayerId, actorName)
+              }
               onSaveGroup={(grp) => addOrUpdateGroup(doc, grp, actorName)}
               onRemoveGroup={(groupId) => removeGroup(doc, groupId, actorName)}
               onSetFxRate={(code, rate) => setFxRate(doc, code, rate, actorName)}

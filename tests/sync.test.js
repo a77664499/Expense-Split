@@ -30,6 +30,7 @@ import {
   setFxRate,
   setProxyGroup,
   setProxyRule,
+  transferProxyGroupPayer,
   updateActivityIndexSyncState,
   upsertActivityIndex,
 } from '../src/sync/docModel.js';
@@ -422,5 +423,83 @@ describe('Step-1 initialGroups & custom quick-select groups CRDT lifecycle', () 
     removeGroup(docA, g2, 'Stephen');
     expect(readModelFromDoc(docA).groups).toHaveLength(0);
     expect(g1).toBeTruthy();
+  });
+
+  it('transfers a proxy group payer atomically (Stephen -> Helen), updates default name, preserves custom name, leaves other families untouched, and reconciles balances', () => {
+    const doc = createActivityDoc();
+    initializeActivityMeta(doc, {
+      id: 'room_swap',
+      name: 'Family Swap',
+      date: '2026-12-27',
+      baseCurrency: 'HKD',
+      initialMembers: ['tom'],
+      initialGroups: [
+        { name: 'Stephen 一家', members: ['Stephen', 'Helen', 'Cild 1'], mergeBilling: true },
+        { name: 'ema 一家', members: ['ema', 'peter', 'child E'], mergeBilling: true },
+      ],
+    });
+    const initialModel = readModelFromDoc(doc);
+    const byName = Object.fromEntries(initialModel.people.map((p) => [p.name, p]));
+    addOrUpdateExpense(
+      doc,
+      {
+        id: 'exp_dinner',
+        date: '2026-12-27',
+        description: 'Dinner',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 70000,
+        payerId: byName.tom.id,
+        participantIds: initialModel.people.map((p) => p.id),
+      },
+      'tom',
+    );
+
+    const ok = transferProxyGroupPayer(doc, byName.Stephen.id, byName.Helen.id, 'Stephen');
+    expect(ok).toBe(true);
+
+    const swapped = readModelFromDoc(doc);
+    const helenCovered = swapped.proxyRules
+      .filter((r) => r.proxyPayerId === byName.Helen.id)
+      .map((r) => r.coveredPersonId)
+      .sort();
+    expect(helenCovered).toEqual([byName.Stephen.id, byName['Cild 1'].id].sort());
+    expect(swapped.proxyRules.some((r) => r.coveredPersonId === byName.Helen.id)).toBe(false);
+
+    // Other family group (ema) remains untouched
+    const emaCovered = swapped.proxyRules
+      .filter((r) => r.proxyPayerId === byName.ema.id)
+      .map((r) => r.coveredPersonId)
+      .sort();
+    expect(emaCovered).toEqual([byName.peter.id, byName['child E'].id].sort());
+
+    // Default family group name updates to Helen 一家
+    const linkedGrp = swapped.groups.find((g) => g.linkedProxyPayerId === byName.Helen.id);
+    expect(linkedGrp).toBeTruthy();
+    expect(linkedGrp.name).toBe('Helen 一家');
+    expect(linkedGrp.memberIds.sort()).toEqual(
+      [byName.Helen.id, byName.Stephen.id, byName['Cild 1'].id].sort(),
+    );
+
+    // Accounting reconciles cleanly with Helen absorbing all 3 shares (300.00)
+    const calc = calculateBalances(swapped);
+    const balById = Object.fromEntries(calc.balances.map((b) => [b.personId, b]));
+    expect(balById[byName.Helen.id].finalResponsibilityMinor).toBe(30000);
+    expect(balById[byName.Stephen.id].netMinor).toBe(0);
+    expect(balById[byName['Cild 1'].id].netMinor).toBe(0);
+
+    // Custom linked group name is preserved when handing over to solo member tom
+    addOrUpdateGroup(
+      doc,
+      { id: linkedGrp.id, name: '陳氏一家', memberIds: linkedGrp.memberIds, linkedProxyPayerId: byName.Helen.id },
+      'Helen',
+    );
+    expect(transferProxyGroupPayer(doc, byName.Helen.id, byName.tom.id, 'Helen')).toBe(true);
+    const handedOver = readModelFromDoc(doc);
+    const tomCovered = handedOver.proxyRules
+      .filter((r) => r.proxyPayerId === byName.tom.id)
+      .map((r) => r.coveredPersonId)
+      .sort();
+    expect(tomCovered).toEqual([byName.Stephen.id, byName.Helen.id, byName['Cild 1'].id].sort());
+    expect(handedOver.groups.find((g) => g.linkedProxyPayerId === byName.tom.id).name).toBe('陳氏一家');
   });
 });

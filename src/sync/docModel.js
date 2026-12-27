@@ -485,7 +485,7 @@ export function setProxyGroup(doc, proxyPayerId, coveredPersonIds, actor = '') {
   const desired = [...new Set((coveredPersonIds || []).filter((id) => id && id !== proxyPayerId))];
   const desiredSet = new Set(desired);
 
-  mutateDoc(doc, ({ meta, people, proxies, auditLog }) => {
+  mutateDoc(doc, ({ meta, people, proxies, groups, auditLog }) => {
     const toRemove = [];
     proxies.forEach((val, key) => {
       if (val?.proxyPayerId === proxyPayerId && !desiredSet.has(key)) {
@@ -497,6 +497,17 @@ export function setProxyGroup(doc, proxyPayerId, coveredPersonIds, actor = '') {
     }
     for (const coveredId of desired) {
       proxies.set(coveredId, { coveredPersonId: coveredId, proxyPayerId, updatedAt: now });
+    }
+    if (desired.length === 0) {
+      const linkedGroupsToRemove = [];
+      groups.forEach((val, key) => {
+        if (val?.linkedProxyPayerId === proxyPayerId) {
+          linkedGroupsToRemove.push(key);
+        }
+      });
+      for (const key of linkedGroupsToRemove) {
+        groups.delete(key);
+      }
     }
     meta.set('updatedAt', now);
     const pName = people.get(proxyPayerId)?.name || proxyPayerId;
@@ -535,6 +546,90 @@ export function removeProxyGroup(doc, proxyPayerId, actor = '') {
     const pName = people.get(proxyPayerId)?.name || proxyPayerId;
     pushAudit(auditLog, actor, 'REMOVE_PROXY_GROUP', pName);
   });
+}
+
+export function transferProxyGroupPayer(doc, oldPayerId, newPayerId, actor = '') {
+  if (!oldPayerId || !newPayerId || oldPayerId === newPayerId) return false;
+  let transferred = false;
+  const now = new Date().toISOString();
+
+  mutateDoc(doc, ({ meta, people, proxies, groups, auditLog }) => {
+    const oldCoveredIds = [];
+    proxies.forEach((val, key) => {
+      if (val?.proxyPayerId === oldPayerId) {
+        oldCoveredIds.push(key);
+      }
+    });
+    if (oldCoveredIds.length === 0) return;
+
+    const newCoveredIds = [
+      ...new Set([oldPayerId, ...oldCoveredIds.filter((id) => id !== newPayerId)]),
+    ];
+
+    const candidateMap = new Map();
+    proxies.forEach((val, key) => {
+      if (val?.proxyPayerId) {
+        candidateMap.set(key, val.proxyPayerId);
+      }
+    });
+    for (const key of oldCoveredIds) {
+      candidateMap.delete(key);
+    }
+    candidateMap.delete(newPayerId);
+    for (const coveredId of newCoveredIds) {
+      candidateMap.set(coveredId, newPayerId);
+    }
+
+    for (const startId of candidateMap.keys()) {
+      const seen = new Set();
+      let curr = startId;
+      while (candidateMap.has(curr)) {
+        if (seen.has(curr)) return;
+        seen.add(curr);
+        curr = candidateMap.get(curr);
+      }
+    }
+
+    for (const key of oldCoveredIds) {
+      proxies.delete(key);
+    }
+    proxies.delete(newPayerId);
+    for (const coveredId of newCoveredIds) {
+      proxies.set(coveredId, { coveredPersonId: coveredId, proxyPayerId: newPayerId, updatedAt: now });
+    }
+
+    const oldName = people.get(oldPayerId)?.name || oldPayerId;
+    const newName = people.get(newPayerId)?.name || newPayerId;
+    const groupUpdates = [];
+    groups.forEach((val, key) => {
+      if (val?.linkedProxyPayerId !== oldPayerId) return;
+      let nextGroupName = val.name;
+      if (val.name === `${oldName} 一家`) {
+        nextGroupName = `${newName} 一家`;
+      } else if (val.name === `${oldName}'s Family` || val.name === `${oldName}’s Family`) {
+        nextGroupName = `${newName}'s Family`;
+      }
+      groupUpdates.push([
+        key,
+        {
+          ...val,
+          name: nextGroupName,
+          linkedProxyPayerId: newPayerId,
+          memberIds: [newPayerId, ...newCoveredIds],
+          updatedAt: now,
+        },
+      ]);
+    });
+    for (const [key, nextVal] of groupUpdates) {
+      groups.set(key, nextVal);
+    }
+
+    meta.set('updatedAt', now);
+    pushAudit(auditLog, actor, 'TRANSFER_PROXY_PAYER', `${oldName} → ${newName}`);
+    transferred = true;
+  });
+
+  return transferred;
 }
 
 export function addOrUpdateGroup(doc, group, actor = '') {
