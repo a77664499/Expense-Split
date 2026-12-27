@@ -99,7 +99,7 @@ a {
 }
 
 .animate-in {
-  animation: fadeSlideUp 0.22s ease-out both;
+  animation: fadeSlideUp 0.22s ease-out backwards;
 }
 
 /* Scrollbar polish */

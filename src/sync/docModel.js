@@ -1017,6 +1017,7 @@ export function removeFromActivityIndex(roomId) {
     const list = loadActivityIndex().filter((item) => item.roomId !== roomId);
     window.localStorage.setItem(INDEX_KEY, JSON.stringify(list));
     clearRoomSyncMeta(roomId);
+    setRememberedIdentity(roomId, '');
   } catch {
     // ignore
   }

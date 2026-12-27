@@ -32,6 +32,7 @@ export default function App() {
     relayDetails: [],
   });
   const [identityId, setIdentityId] = useState('');
+  const [roomReady, setRoomReady] = useState(false);
   const managerRef = useRef(null);
   const pendingSeedRef = useRef(null);
 
@@ -61,11 +62,13 @@ export default function App() {
         managerRef.current = null;
       }
       setRoomModel(null);
+      setRoomReady(false);
       setSavedActivities(loadActivityIndex());
       return undefined;
     }
 
     const { roomId, secretKey, snapshotParam } = activeRoom;
+    setRoomReady(false);
     setIdentityId(getRememberedIdentity(roomId));
 
     const manager = new RoomSyncManager({
@@ -117,6 +120,7 @@ export default function App() {
         }
         setRoomModel(seededModel);
       }
+      setRoomReady(true);
     });
 
     return () => {
@@ -217,6 +221,7 @@ export default function App() {
       model={roomModel}
       syncStatus={syncStatus}
       identityId={identityId}
+      roomReady={roomReady}
       onSelectIdentity={handleSelectIdentity}
       onSyncNow={() => managerRef.current?.syncNow()}
       onBackToLobby={handleBackToLobby}

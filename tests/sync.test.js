@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import {
+  buildRoomHash,
   decryptBytes,
   deriveRoomCrypto,
   encryptBytes,
@@ -16,12 +17,14 @@ import {
   createActivityDoc,
   emptyTrash,
   encodeSnapshotToHashParam,
+  getRememberedIdentity,
   initializeActivityMeta,
   loadActivityIndex,
   loadRoomSyncMeta,
   purgeExpense,
   readModelFromDoc,
   removeExpense,
+  removeFromActivityIndex,
   removeGroup,
   removePerson,
   removeProxyGroup,
@@ -30,6 +33,7 @@ import {
   setFxRate,
   setProxyGroup,
   setProxyRule,
+  setRememberedIdentity,
   transferProxyGroupPayer,
   updateActivityIndexSyncState,
   upsertActivityIndex,
@@ -501,5 +505,39 @@ describe('Step-1 initialGroups & custom quick-select groups CRDT lifecycle', () 
       .sort();
     expect(tomCovered).toEqual([byName.Stephen.id, byName.Helen.id, byName['Cild 1'].id].sort());
     expect(handedOver.groups.find((g) => g.linkedProxyPayerId === byName.tom.id).name).toBe('陳氏一家');
+  });
+});
+
+describe('Device-only identity persistence & URL hash purity', () => {
+  it('stores identity per room in localStorage, clears on removeFromActivityIndex, and never embeds identity in room URL hash', () => {
+    const store = new Map();
+    const prevWindow = globalThis.window;
+    globalThis.window = {
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    try {
+      setRememberedIdentity('room_a', 'person_helen');
+      setRememberedIdentity('room_b', 'person_stephen');
+      expect(getRememberedIdentity('room_a')).toBe('person_helen');
+      expect(getRememberedIdentity('room_b')).toBe('person_stephen');
+
+      upsertActivityIndex({ roomId: 'room_a', secretKey: 'key_a', name: 'Trip A' });
+      removeFromActivityIndex('room_a');
+      expect(getRememberedIdentity('room_a')).toBe('');
+      expect(getRememberedIdentity('room_b')).toBe('person_stephen');
+
+      const hash = buildRoomHash('room_a', 'key_a', 'snap_xyz');
+      const params = new URLSearchParams(hash.replace(/^#/, ''));
+      expect([...params.keys()].sort()).toEqual(['k', 'r', 's']);
+      expect(hash).not.toContain('helen');
+      expect(hash).not.toContain('stephen');
+    } finally {
+      if (prevWindow === undefined) delete globalThis.window;
+      else globalThis.window = prevWindow;
+    }
   });
 });

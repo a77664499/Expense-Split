@@ -387,6 +387,12 @@ export default function ExpensesTab({
                     <span className="num">{row.date}</span>
                     <span>·</span>
                     <span>{t(lang, 'paidByLabel', { name: row.payerName })}</span>
+                    {row.updatedBy && (
+                      <>
+                        <span>·</span>
+                        <span>{t(lang, 'updatedByMeta', { name: row.updatedBy })}</span>
+                      </>
+                    )}
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }} className="num">
                     <Users size={13} />

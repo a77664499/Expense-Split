@@ -95,6 +95,8 @@ export const TRANSLATIONS = {
     whoamiDesc: '記數時會自動預設你係付款人，方便大家知邊個改過數。',
     whoamiAddNew: '唔喺名單？新增自己',
     whoamiSkip: '遲啲先揀',
+    whoamiActionPrompt: '記數或修改前先揀選你係邊位，等大家知道邊個入咗呢筆紀錄。',
+    whoamiDeviceOnlyNote: '只會記住喺呢部裝置，唔會寫入分享連結；之後可隨時喺頂部切換。',
     shareBtn: '分享',
 
     // Tabs
@@ -418,6 +420,8 @@ export const TRANSLATIONS = {
     whoamiDesc: 'We will default you as payer and tag your edits so everyone stays aligned.',
     whoamiAddNew: 'Not listed? Add yourself',
     whoamiSkip: 'Skip for now',
+    whoamiActionPrompt: 'Pick who you are before recording or editing so everyone knows who made the entry.',
+    whoamiDeviceOnlyNote: 'Saved on this device only — never in the share URL. Switch anytime from the top bar.',
     shareBtn: 'Share',
 
     // Tabs

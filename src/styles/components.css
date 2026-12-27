@@ -2457,6 +2457,17 @@
   min-width: 0;
 }
 
+.whoami-device-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-600);
+  background: var(--ice-50);
+  border: 1px solid var(--ice-100);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
 
 
 

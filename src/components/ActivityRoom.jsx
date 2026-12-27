@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronLeft,
@@ -58,6 +58,7 @@ export default function ActivityRoom({
   model,
   syncStatus,
   identityId,
+  roomReady = true,
   onSelectIdentity,
   onSyncNow,
   onBackToLobby,
@@ -71,6 +72,8 @@ export default function ActivityRoom({
   const [snapshotCopied, setSnapshotCopied] = useState(false);
   const [inAppDismissed, setInAppDismissed] = useState(() => isDismissedBanner(IN_APP_BANNER_KEY));
   const [whoamiOpen, setWhoamiOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState(null);
+  const autoPromptedRoomRef = useRef('');
   const [newSelfName, setNewSelfName] = useState('');
   const [metaEditOpen, setMetaEditOpen] = useState(false);
   const [metaNameDraft, setMetaNameDraft] = useState('');
@@ -84,6 +87,58 @@ export default function ActivityRoom({
     [model.people, identityId],
   );
   const actorName = identityPerson?.name || '';
+
+  useEffect(() => {
+    if (!roomReady || !roomId) return;
+    if (identityPerson) {
+      autoPromptedRoomRef.current = roomId;
+      return;
+    }
+    if (model.people.length > 0 && autoPromptedRoomRef.current !== roomId) {
+      autoPromptedRoomRef.current = roomId;
+      setPendingAction(null);
+      setWhoamiOpen(true);
+    }
+  }, [roomReady, roomId, identityPerson, model.people.length]);
+
+  const executePendingAction = (action) => {
+    if (!action) return;
+    if (action.type === 'addExpense') {
+      setEditingExpense(null);
+      setExpenseModalOpen(true);
+    } else if (action.type === 'editExpense') {
+      setEditingExpense(action.expense);
+      setExpenseModalOpen(true);
+    }
+  };
+
+  const runOrPromptIdentity = (action) => {
+    if (!identityPerson && model.people.length > 0) {
+      setPendingAction(action);
+      setWhoamiOpen(true);
+      return;
+    }
+    executePendingAction(action);
+  };
+
+  const completeWhoami = (personId) => {
+    onSelectIdentity(personId);
+    setWhoamiOpen(false);
+    if (pendingAction) {
+      const nextAction = pendingAction;
+      setPendingAction(null);
+      executePendingAction(nextAction);
+    }
+  };
+
+  const dismissWhoami = () => {
+    setWhoamiOpen(false);
+    if (pendingAction) {
+      const nextAction = pendingAction;
+      setPendingAction(null);
+      executePendingAction(nextAction);
+    }
+  };
 
   const report = useMemo(() => {
     try {
@@ -210,10 +265,12 @@ export default function ActivityRoom({
     e.preventDefault();
     const clean = newSelfName.trim();
     if (!clean) return;
-    const id = addOrUpdatePerson(doc, { name: clean }, clean);
-    onSelectIdentity(id);
+    const existing = model.people.find(
+      (p) => p.name.trim().toLowerCase() === clean.toLowerCase(),
+    );
+    const id = existing ? existing.id : addOrUpdatePerson(doc, { name: clean }, clean);
     setNewSelfName('');
-    setWhoamiOpen(false);
+    completeWhoami(id);
   };
 
   const handleOpenMetaEdit = () => {
@@ -277,7 +334,10 @@ export default function ActivityRoom({
                 id="btn-whoami-desktop"
                 type="button"
                 className="identity-chip"
-                onClick={() => setWhoamiOpen(true)}
+                onClick={() => {
+                  setPendingAction(null);
+                  setWhoamiOpen(true);
+                }}
               >
                 <UserCircle2 size={14} />
                 <span>
@@ -413,7 +473,10 @@ export default function ActivityRoom({
             <button
               type="button"
               className="btn btn-soft btn-sm"
-              onClick={() => setWhoamiOpen(true)}
+              onClick={() => {
+                setPendingAction(null);
+                setWhoamiOpen(true);
+              }}
             >
               {identityPerson ? t(lang, 'edit') : t(lang, 'whoamiUnset')}
             </button>
@@ -425,14 +488,8 @@ export default function ActivityRoom({
               report={report}
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
-              onAddExpense={() => {
-                setEditingExpense(null);
-                setExpenseModalOpen(true);
-              }}
-              onEditExpense={(exp) => {
-                setEditingExpense(exp);
-                setExpenseModalOpen(true);
-              }}
+              onAddExpense={() => runOrPromptIdentity({ type: 'addExpense' })}
+              onEditExpense={(exp) => runOrPromptIdentity({ type: 'editExpense', expense: exp })}
               deletedExpenses={model.deletedExpenses || []}
               people={model.people}
               onRestoreExpense={handleRestoreExpense}
@@ -555,16 +612,16 @@ export default function ActivityRoom({
         <div
           className="modal-backdrop"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setWhoamiOpen(false);
+            if (e.target === e.currentTarget) dismissWhoami();
           }}
         >
-          <div className="modal-panel">
+          <div className="modal-panel" id="whoami-modal">
             <div className="modal-header">
               <h2>{t(lang, 'whoamiTitle')}</h2>
               <button
                 type="button"
                 className="modal-close-btn"
-                onClick={() => setWhoamiOpen(false)}
+                onClick={dismissWhoami}
                 aria-label={t(lang, 'close')}
               >
                 <X size={18} />
@@ -572,7 +629,7 @@ export default function ActivityRoom({
             </div>
             <div className="modal-body">
               <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-600)' }}>
-                {t(lang, 'whoamiDesc')}
+                {pendingAction ? t(lang, 'whoamiActionPrompt') : t(lang, 'whoamiDesc')}
               </p>
               <div className="chip-group">
                 {model.people.map((person) => (
@@ -580,10 +637,7 @@ export default function ActivityRoom({
                     key={person.id}
                     type="button"
                     className={`choice-chip ${identityId === person.id ? 'selected' : ''}`}
-                    onClick={() => {
-                      onSelectIdentity(person.id);
-                      setWhoamiOpen(false);
-                    }}
+                    onClick={() => completeWhoami(person.id)}
                   >
                     {person.name}
                   </button>
@@ -600,9 +654,10 @@ export default function ActivityRoom({
                   <Plus size={15} /> {t(lang, 'addMemberBtn')}
                 </button>
               </form>
+              <p className="whoami-device-note">{t(lang, 'whoamiDeviceOnlyNote')}</p>
             </div>
             <div className="modal-footer" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setWhoamiOpen(false)}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={dismissWhoami}>
                 {t(lang, 'whoamiSkip')}
               </button>
             </div>
