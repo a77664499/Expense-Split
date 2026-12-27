@@ -9,7 +9,7 @@ function escapeCsvCell(value) {
 }
 
 export function buildWhatsAppSummary(report, model, options = {}) {
-  const { lang = 'zh-HK', shareUrl = '', includePaymentInfo = true } = options;
+  const { lang = 'zh-HK', shareUrl = '', includePaymentInfo = true, isSnapshotBackup = false } = options;
   const isZh = lang === 'zh-HK';
   const base = report.summary.baseCurrency;
   const lines = [];
@@ -81,7 +81,15 @@ export function buildWhatsAppSummary(report, model, options = {}) {
 
   if (shareUrl) {
     lines.push('');
-    lines.push(isZh ? `明細及即時協作連結：${shareUrl}` : `Details & live ledger: ${shareUrl}`);
+    if (isSnapshotBackup) {
+      lines.push(
+        isZh
+          ? `明細及離線備份連結（留喺谷度隨時還原）：${shareUrl}`
+          : `Details & offline backup link (keep in chat to restore anytime): ${shareUrl}`,
+      );
+    } else {
+      lines.push(isZh ? `明細及即時協作連結：${shareUrl}` : `Details & live ledger: ${shareUrl}`);
+    }
   }
 
   return lines.join('\n');
@@ -175,6 +183,7 @@ export function exportActivityJson(model) {
       activity: model.activity,
       people: model.people,
       expenses: model.expenses,
+      deletedExpenses: model.deletedExpenses || [],
       proxyRules: model.proxyRules,
       fxRates: model.fxRates,
       settledTransfers: model.settledTransfers || {},
@@ -211,6 +220,7 @@ export function parseActivityJson(jsonStr) {
       paymeUrl: String(p.paymeUrl || ''),
     })).filter((p) => p.name),
     expenses: data.expenses,
+    deletedExpenses: Array.isArray(data.deletedExpenses) ? data.deletedExpenses : [],
     proxyRules: Array.isArray(data.proxyRules) ? data.proxyRules : [],
     fxRates: data.fxRates && typeof data.fxRates === 'object' ? data.fxRates : {},
     settledTransfers: data.settledTransfers && typeof data.settledTransfers === 'object' ? data.settledTransfers : {},

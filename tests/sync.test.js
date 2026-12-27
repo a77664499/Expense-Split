@@ -6,13 +6,18 @@ import {
   encryptBytes,
   generateRoomCredentials,
 } from '../src/sync/crypto.js';
+import { calculateBalances } from '../src/core/calculator.js';
 import {
   addOrUpdateExpense,
   applySnapshotFromHashParam,
   createActivityDoc,
+  emptyTrash,
   encodeSnapshotToHashParam,
   initializeActivityMeta,
+  purgeExpense,
   readModelFromDoc,
+  removeExpense,
+  restoreExpense,
   setFxRate,
 } from '../src/sync/docModel.js';
 
@@ -117,5 +122,99 @@ describe('CRDT offline concurrent merge & snapshot hash roundtrip', () => {
     expect(applySnapshotFromHashParam(target, hashParam)).toBe(true);
     expect(readModelFromDoc(target).activity.name).toBe('Snapshot Test');
     expect(readModelFromDoc(target).people[0].name).toBe('Alice');
+  });
+});
+
+describe('Soft-delete Trash (restore, purge, emptyTrash, CRDT convergence)', () => {
+  function createSeededDoc() {
+    const doc = createActivityDoc();
+    initializeActivityMeta(doc, {
+      id: 'room_trash',
+      name: 'Trash Test',
+      date: '2026-12-26',
+      baseCurrency: 'HKD',
+      initialMembers: [
+        { id: 'alice', name: 'Alice' },
+        { id: 'karina', name: 'Karina' },
+      ],
+    });
+    addOrUpdateExpense(
+      doc,
+      {
+        id: 'exp_1',
+        date: '2026-12-26',
+        description: 'Dim Sum',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 30000,
+        payerId: 'alice',
+        participantIds: ['alice', 'karina'],
+      },
+      'Alice',
+    );
+    addOrUpdateExpense(
+      doc,
+      {
+        id: 'exp_2',
+        date: '2026-12-26',
+        description: 'Taxi',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 10000,
+        payerId: 'karina',
+        participantIds: ['alice', 'karina'],
+      },
+      'Karina',
+    );
+    return doc;
+  }
+
+  it('soft-deletes to deletedExpenses, excludes from balances, and restores identically', () => {
+    const doc = createSeededDoc();
+    expect(calculateBalances(readModelFromDoc(doc)).totalBaseMinor).toBe(40000);
+
+    const trashed = removeExpense(doc, 'exp_1', 'Karina');
+    expect(trashed.deletedAt).toBeTruthy();
+    expect(trashed.deletedBy).toBe('Karina');
+
+    const afterTrash = readModelFromDoc(doc);
+    expect(afterTrash.expenses.map((e) => e.id)).toEqual(['exp_2']);
+    expect(afterTrash.deletedExpenses.map((e) => e.id)).toEqual(['exp_1']);
+    expect(calculateBalances(afterTrash).totalBaseMinor).toBe(10000);
+
+    const restored = restoreExpense(doc, 'exp_1', 'Alice');
+    expect(restored.deletedAt).toBeNull();
+    const afterRestore = readModelFromDoc(doc);
+    expect(afterRestore.expenses.map((e) => e.id).sort()).toEqual(['exp_1', 'exp_2']);
+    expect(afterRestore.deletedExpenses).toHaveLength(0);
+    expect(calculateBalances(afterRestore).totalBaseMinor).toBe(40000);
+  });
+
+  it('permanently removes items with purgeExpense and emptyTrash', () => {
+    const doc = createSeededDoc();
+    removeExpense(doc, 'exp_1', 'Alice');
+    purgeExpense(doc, 'exp_1', 'Alice');
+    expect(readModelFromDoc(doc).deletedExpenses).toHaveLength(0);
+    expect(restoreExpense(doc, 'exp_1', 'Alice')).toBeNull();
+
+    removeExpense(doc, 'exp_2', 'Karina');
+    expect(readModelFromDoc(doc).deletedExpenses).toHaveLength(1);
+    const emptied = emptyTrash(doc, 'Karina');
+    expect(emptied).toBe(1);
+    expect(readModelFromDoc(doc).deletedExpenses).toHaveLength(0);
+  });
+
+  it('converges soft-delete and restore cleanly across CRDT replicas', () => {
+    const docA = createSeededDoc();
+    const docB = createActivityDoc();
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
+
+    removeExpense(docA, 'exp_1', 'Alice');
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA), 'remote');
+    expect(readModelFromDoc(docB).expenses.map((e) => e.id)).toEqual(['exp_2']);
+    expect(readModelFromDoc(docB).deletedExpenses.map((e) => e.id)).toEqual(['exp_1']);
+
+    restoreExpense(docB, 'exp_1', 'Karina');
+    Y.applyUpdate(docA, Y.encodeStateAsUpdate(docB), 'remote');
+    expect(readModelFromDoc(docA).expenses.map((e) => e.id).sort()).toEqual(['exp_1', 'exp_2']);
+    expect(readModelFromDoc(docA).deletedExpenses).toHaveLength(0);
   });
 });

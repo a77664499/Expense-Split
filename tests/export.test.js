@@ -69,11 +69,54 @@ describe('Export utilities', () => {
     expect(csv).toContain('594.00'); // 500 * 1.1 * 1.08
   });
 
-  it('roundtrips JSON backup export and parse', () => {
-    const json = exportActivityJson(sampleModel);
+  it('roundtrips JSON backup export and parse including deletedExpenses', () => {
+    const modelWithTrash = {
+      ...sampleModel,
+      deletedExpenses: [
+        {
+          id: 'e_trash',
+          date: '2026-12-26',
+          description: 'Cancelled Ferry',
+          originalCurrency: 'HKD',
+          originalAmountMinor: 15000,
+          payerId: 'alice',
+          participantIds: ['alice', 'karina'],
+          deletedAt: '2026-12-27T01:00:00.000Z',
+          deletedBy: 'Alice',
+        },
+      ],
+    };
+    const json = exportActivityJson(modelWithTrash);
     const parsed = parseActivityJson(json);
     expect(parsed.activity.name).toBe(sampleModel.activity.name);
     expect(parsed.people).toHaveLength(2);
     expect(parsed.expenses).toHaveLength(1);
+    expect(parsed.deletedExpenses).toHaveLength(1);
+    expect(parsed.deletedExpenses[0].description).toBe('Cancelled Ferry');
+  });
+
+  it('uses snapshot backup wording in WhatsApp summary when isSnapshotBackup is true', () => {
+    const report = buildActivityReport(sampleModel);
+    const zhSnap = buildWhatsAppSummary(report, sampleModel, {
+      lang: 'zh-HK',
+      shareUrl: 'https://example.com/#r=1&k=2&s=abc',
+      isSnapshotBackup: true,
+    });
+    expect(zhSnap).toContain('離線備份連結');
+    expect(zhSnap).toContain('&s=abc');
+
+    const enSnap = buildWhatsAppSummary(report, sampleModel, {
+      lang: 'en',
+      shareUrl: 'https://example.com/#r=1&k=2&s=abc',
+      isSnapshotBackup: true,
+    });
+    expect(enSnap).toContain('offline backup link');
+
+    const zhLive = buildWhatsAppSummary(report, sampleModel, {
+      lang: 'zh-HK',
+      shareUrl: 'https://example.com/#r=1&k=2',
+      isSnapshotBackup: false,
+    });
+    expect(zhLive).toContain('即時協作連結');
   });
 });

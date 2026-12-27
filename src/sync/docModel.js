@@ -7,6 +7,7 @@ const INDEX_KEY = 'splitledger_index_v1';
 const DEVICE_KEY = 'splitledger_device_id_v1';
 const IDENTITY_KEY_PREFIX = 'splitledger_me_v1_';
 const MAX_AUDIT_ENTRIES = 80;
+export const MAX_SNAPSHOT_PARAM_LEN = 8000;
 
 export function makeId(prefix = 'id') {
   const rand = new Uint8Array(8);
@@ -107,15 +108,22 @@ export function readModelFromDoc(doc) {
   peopleList.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 
   const expenseList = [];
+  const deletedExpenseList = [];
   expenses.forEach((val) => {
     if (val && typeof val === 'object' && val.id) {
-      expenseList.push({
+      const normalized = {
         ...val,
         participantIds: Array.isArray(val.participantIds) ? [...val.participantIds] : [],
-      });
+      };
+      if (normalized.deletedAt) {
+        deletedExpenseList.push(normalized);
+      } else {
+        expenseList.push(normalized);
+      }
     }
   });
   expenseList.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  deletedExpenseList.sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || '')));
 
   const proxyList = [];
   proxies.forEach((val) => {
@@ -147,6 +155,7 @@ export function readModelFromDoc(doc) {
     },
     people: peopleList,
     expenses: expenseList,
+    deletedExpenses: deletedExpenseList,
     proxyRules: proxyList,
     fxRates: fxObj,
     settledTransfers: settledObj,
@@ -246,6 +255,8 @@ export function addOrUpdateExpense(doc, expense, actor = '') {
       weights: expense.weights || null,
       exactSharesMinor: expense.exactSharesMinor || null,
       updatedBy: actor || existing?.updatedBy || '',
+      deletedAt: null,
+      deletedBy: '',
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     };
@@ -257,16 +268,72 @@ export function addOrUpdateExpense(doc, expense, actor = '') {
 }
 
 export function removeExpense(doc, expenseId, actor = '') {
-  let removed = null;
+  let trashed = null;
+  mutateDoc(doc, ({ meta, expenses, auditLog }) => {
+    const existing = expenses.get(expenseId);
+    if (!existing || existing.deletedAt) return;
+    const now = new Date().toISOString();
+    trashed = {
+      ...existing,
+      deletedAt: now,
+      deletedBy: actor || '',
+      updatedAt: now,
+    };
+    expenses.set(expenseId, trashed);
+    meta.set('updatedAt', now);
+    pushAudit(auditLog, actor, 'TRASH_EXPENSE', existing.description);
+  });
+  return trashed;
+}
+
+export function restoreExpense(doc, expenseId, actor = '') {
+  let restored = null;
+  mutateDoc(doc, ({ meta, expenses, auditLog }) => {
+    const existing = expenses.get(expenseId);
+    if (!existing || !existing.deletedAt) return;
+    const now = new Date().toISOString();
+    restored = {
+      ...existing,
+      deletedAt: null,
+      deletedBy: '',
+      updatedAt: now,
+    };
+    expenses.set(expenseId, restored);
+    meta.set('updatedAt', now);
+    pushAudit(auditLog, actor, 'RESTORE_EXPENSE', existing.description);
+  });
+  return restored;
+}
+
+export function purgeExpense(doc, expenseId, actor = '') {
+  let purged = null;
   mutateDoc(doc, ({ meta, expenses, auditLog }) => {
     const existing = expenses.get(expenseId);
     if (!existing) return;
-    removed = existing;
+    purged = existing;
     expenses.delete(expenseId);
     meta.set('updatedAt', new Date().toISOString());
-    pushAudit(auditLog, actor, 'DELETE_EXPENSE', existing.description);
+    pushAudit(auditLog, actor, 'PURGE_EXPENSE', existing.description);
   });
-  return removed;
+  return purged;
+}
+
+export function emptyTrash(doc, actor = '') {
+  let count = 0;
+  mutateDoc(doc, ({ meta, expenses, auditLog }) => {
+    const toDelete = [];
+    expenses.forEach((val, key) => {
+      if (val && val.deletedAt) toDelete.push(key);
+    });
+    if (toDelete.length === 0) return;
+    for (const key of toDelete) {
+      expenses.delete(key);
+    }
+    count = toDelete.length;
+    meta.set('updatedAt', new Date().toISOString());
+    pushAudit(auditLog, actor, 'EMPTY_TRASH', `${count}`);
+  });
+  return count;
 }
 
 export function setProxyRule(doc, coveredPersonId, proxyPayerId, actor = '') {
@@ -355,7 +422,12 @@ export function importModelIntoDoc(doc, model, roomId) {
       people.set(p.id, { ...p });
     }
     for (const e of model.expenses || []) {
-      expenses.set(e.id, { ...e });
+      expenses.set(e.id, { ...e, deletedAt: null, deletedBy: '' });
+    }
+    for (const e of model.deletedExpenses || []) {
+      if (e && e.id) {
+        expenses.set(e.id, { ...e, deletedAt: e.deletedAt || now, deletedBy: e.deletedBy || '' });
+      }
     }
     for (const r of model.proxyRules || []) {
       proxies.set(r.coveredPersonId, { ...r, updatedAt: now });

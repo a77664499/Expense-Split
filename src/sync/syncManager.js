@@ -40,6 +40,7 @@ export class RoomSyncManager {
       totalRelays: DEFAULT_RELAYS.length,
       phase: 'connecting',
       lastSyncedAt: null,
+      pendingSync: false,
     };
 
     this._handleDocUpdate = this._handleDocUpdate.bind(this);
@@ -129,6 +130,7 @@ export class RoomSyncManager {
     this._emitState();
 
     if (origin === 'local') {
+      this._updateStatus({ pendingSync: true });
       if (this.broadcastChannel) {
         try {
           this.broadcastChannel.postMessage(update);
@@ -138,6 +140,7 @@ export class RoomSyncManager {
       }
       this._scheduleRelayPublish();
     } else if (origin === 'snapshot') {
+      this._updateStatus({ pendingSync: true });
       if (this.broadcastChannel) {
         try {
           this.broadcastChannel.postMessage(update);
@@ -216,7 +219,7 @@ export class RoomSyncManager {
         // ignore send errors
       }
 
-      if (!this.hasPublishedInitial && this._hasRoomData()) {
+      if (this.status.pendingSync || (!this.hasPublishedInitial && this._hasRoomData())) {
         this.hasPublishedInitial = true;
         this._scheduleRelayPublish(250);
       }
@@ -330,6 +333,7 @@ export class RoomSyncManager {
 
       this._updateStatus({
         phase: 'synced',
+        pendingSync: false,
         lastSyncedAt: new Date().toISOString(),
       });
       return true;

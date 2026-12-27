@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -18,9 +18,11 @@ import {
   triggerTextDownload,
 } from '../core/export.js';
 import { buildRoomHash } from '../sync/crypto.js';
+import { encodeSnapshotToHashParam, MAX_SNAPSHOT_PARAM_LEN } from '../sync/docModel.js';
 
 export default function ReportTab({
   lang,
+  doc,
   model,
   report,
   roomId,
@@ -30,9 +32,33 @@ export default function ReportTab({
   onToggleTransferSettled,
 }) {
   const [includePayInfo, setIncludePayInfo] = useState(true);
+  const [includeSnapshotBackup, setIncludeSnapshotBackup] = useState(true);
   const [copiedKey, setCopiedKey] = useState('');
   const baseCurrency = report.summary.baseCurrency;
   const mode = report.summary.settlementMode;
+
+  const snapshotMeta = useMemo(() => {
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const liveUrl = `${base}${buildRoomHash(roomId, secretKey)}`;
+    if (!doc) {
+      return { liveUrl, snapshotUrl: '', snapshotKb: 0, snapshotTooLarge: true };
+    }
+    try {
+      const param = encodeSnapshotToHashParam(doc);
+      const kb = Number((param.length / 1024).toFixed(1));
+      if (param.length <= MAX_SNAPSHOT_PARAM_LEN) {
+        return {
+          liveUrl,
+          snapshotUrl: `${base}${buildRoomHash(roomId, secretKey, param)}`,
+          snapshotKb: kb,
+          snapshotTooLarge: false,
+        };
+      }
+      return { liveUrl, snapshotUrl: '', snapshotKb: kb, snapshotTooLarge: true };
+    } catch {
+      return { liveUrl, snapshotUrl: '', snapshotKb: 0, snapshotTooLarge: true };
+    }
+  }, [doc, model, roomId, secretKey]);
 
   const copyText = async (text, key) => {
     try {
@@ -50,11 +76,13 @@ export default function ReportTab({
   };
 
   const handleCopyWhatsApp = () => {
-    const shareUrl = `${window.location.origin}${window.location.pathname}${buildRoomHash(roomId, secretKey)}`;
+    const useSnapshot = includeSnapshotBackup && !snapshotMeta.snapshotTooLarge && Boolean(snapshotMeta.snapshotUrl);
+    const shareUrl = useSnapshot ? snapshotMeta.snapshotUrl : snapshotMeta.liveUrl;
     const text = buildWhatsAppSummary(report, model, {
       lang,
       shareUrl,
       includePaymentInfo: includePayInfo,
+      isSnapshotBackup: useSnapshot,
     });
     copyText(text, 'wa');
   };
@@ -333,6 +361,28 @@ export default function ReportTab({
             />
             {t(lang, 'includePayInfo')}
           </label>
+          <div className="snapshot-option-row">
+            <label className="checkbox-row">
+              <input
+                id="chk-include-snapshot"
+                type="checkbox"
+                checked={includeSnapshotBackup}
+                onChange={(e) => setIncludeSnapshotBackup(e.target.checked)}
+              />
+              {t(lang, 'includeSnapshotBackup')}
+            </label>
+            {includeSnapshotBackup && (
+              snapshotMeta.snapshotTooLarge ? (
+                <span className="badge badge-amber" id="badge-snapshot-status">
+                  {t(lang, 'snapshotBackupFallback')}
+                </span>
+              ) : (
+                <span className="badge badge-mint num" id="badge-snapshot-status">
+                  {t(lang, 'snapshotBackupReady', { kb: snapshotMeta.snapshotKb })}
+                </span>
+              )
+            )}
+          </div>
           <div className="report-actions-row">
             <button
               id="btn-copy-whatsapp"

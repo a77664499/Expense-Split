@@ -14,9 +14,12 @@ import { buildActivityReport } from '../core/calculator.js';
 import {
   addOrUpdateExpense,
   addOrUpdatePerson,
+  emptyTrash,
+  purgeExpense,
   removeExpense,
   removePerson,
   removeProxyRule,
+  restoreExpense,
   setFxRate,
   setMultipleFxRates,
   setProxyRule,
@@ -75,14 +78,10 @@ export default function ActivityRoom({
     }
   }, [model, selectedDate]);
 
-  const showUndoToast = (deletedExp) => {
+  const showToast = (text, undoExpense = null, durationMs = 6000) => {
     if (toast?.timer) clearTimeout(toast.timer);
-    const timer = setTimeout(() => setToast(null), 6000);
-    setToast({
-      text: t(lang, 'deletedToast', { desc: deletedExp.description }),
-      undoExpense: deletedExp,
-      timer,
-    });
+    const timer = setTimeout(() => setToast(null), durationMs);
+    setToast({ text, undoExpense, timer });
   };
 
   const handleSaveExpense = (payload) => {
@@ -92,29 +91,55 @@ export default function ActivityRoom({
   };
 
   const handleDeleteExpense = (expense) => {
-    const removed = removeExpense(doc, expense.id, actorName);
+    const trashed = removeExpense(doc, expense.id, actorName);
     setExpenseModalOpen(false);
     setEditingExpense(null);
-    if (removed) showUndoToast(removed);
+    if (trashed) {
+      showToast(t(lang, 'trashedToast', { desc: trashed.description }), trashed, 6000);
+    }
   };
 
   const handleUndoDelete = () => {
     if (!toast?.undoExpense) return;
     if (toast.timer) clearTimeout(toast.timer);
-    addOrUpdateExpense(doc, toast.undoExpense, actorName);
+    restoreExpense(doc, toast.undoExpense.id, actorName);
     setToast(null);
   };
 
+  const handleRestoreExpense = (expense) => {
+    const restored = restoreExpense(doc, expense.id, actorName);
+    if (restored) {
+      showToast(t(lang, 'restoredToast', { desc: restored.description }), null, 3000);
+    }
+  };
+
+  const handlePurgeExpense = (expense) => {
+    purgeExpense(doc, expense.id, actorName);
+  };
+
+  const handleEmptyTrash = () => {
+    emptyTrash(doc, actorName);
+  };
+
+  const isOfflinePending = syncStatus.connectedRelays === 0 && Boolean(syncStatus.pendingSync);
   const syncClass =
-    syncStatus.connectedRelays > 0 ? 'synced' : syncStatus.phase === 'connecting' ? '' : 'offline';
+    syncStatus.connectedRelays > 0
+      ? 'synced'
+      : isOfflinePending
+        ? 'pending'
+        : syncStatus.phase === 'connecting'
+          ? ''
+          : 'offline';
   const syncLabel =
     syncStatus.phase === 'syncing'
       ? t(lang, 'syncSyncing')
       : syncStatus.connectedRelays > 0
         ? t(lang, 'syncSynced', { n: syncStatus.connectedRelays })
-        : syncStatus.phase === 'connecting'
-          ? t(lang, 'syncConnecting')
-          : t(lang, 'syncOffline');
+        : isOfflinePending
+          ? t(lang, 'syncOfflinePending')
+          : syncStatus.phase === 'connecting'
+            ? t(lang, 'syncConnecting')
+            : t(lang, 'syncOffline');
 
   const handleAddSelf = (e) => {
     e.preventDefault();
@@ -279,12 +304,18 @@ export default function ActivityRoom({
                 setEditingExpense(exp);
                 setExpenseModalOpen(true);
               }}
+              deletedExpenses={model.deletedExpenses || []}
+              people={model.people}
+              onRestoreExpense={handleRestoreExpense}
+              onPurgeExpense={handlePurgeExpense}
+              onEmptyTrash={handleEmptyTrash}
             />
           )}
 
           {activeTab === 'report' && (
             <ReportTab
               lang={lang}
+              doc={doc}
               model={model}
               report={report}
               roomId={roomId}

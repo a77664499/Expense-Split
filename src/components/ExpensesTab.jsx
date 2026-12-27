@@ -1,5 +1,5 @@
-import React from 'react';
-import { Plus, ReceiptText, Users } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Plus, ReceiptText, RotateCcw, Trash2, Users } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { formatMoney } from '../core/currencies.js';
 
@@ -56,12 +56,19 @@ export default function ExpensesTab({
   onSelectDate,
   onAddExpense,
   onEditExpense,
+  deletedExpenses = [],
+  people = [],
+  onRestoreExpense,
+  onPurgeExpense,
+  onEmptyTrash,
 }) {
+  const [trashOpen, setTrashOpen] = useState(false);
   const baseCurrency = report.summary.baseCurrency;
   const rows = [...report.expenseRows].sort(
     (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
   );
   const displayTotal = selectedDate ? report.summary.filteredTotalBaseMinor : report.summary.totalBaseMinor;
+  const namesMap = useMemo(() => new Map((people || []).map((p) => [p.id, p.name])), [people]);
 
   return (
     <div className="animate-in">
@@ -228,6 +235,96 @@ export default function ExpensesTab({
             ))}
           </div>
         </>
+      )}
+
+      {/* Soft-Delete Trash Section */}
+      {deletedExpenses.length > 0 && (
+        <div className="surface-card trash-card" id="trash-section">
+          <button
+            id="btn-toggle-trash"
+            type="button"
+            className="trash-toggle-header"
+            onClick={() => setTrashOpen((v) => !v)}
+            aria-expanded={trashOpen}
+          >
+            <span className="trash-toggle-left">
+              <Trash2 size={15} />
+              <span>{t(lang, 'trashTitle')}</span>
+              <span className="badge badge-neutral num">{deletedExpenses.length}</span>
+            </span>
+            {trashOpen ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+          </button>
+
+          {trashOpen && (
+            <>
+              <div className="trash-list">
+                {deletedExpenses.map((item) => {
+                  const payerName = namesMap.get(item.payerId) || item.payerId;
+                  const deletedActor = item.deletedBy || t(lang, 'deletedUnknownActor');
+                  const deletedTime = String(item.deletedAt || '').slice(5, 16).replace('T', ' ');
+                  return (
+                    <div key={item.id} className="trash-item" id={`trash-item-${item.id}`}>
+                      <div className="trash-item-info">
+                        <div className="trash-item-title">{item.description}</div>
+                        <div className="trash-item-meta num">
+                          <span>{formatMoney(item.originalAmountMinor, item.originalCurrency)}</span>
+                          <span>·</span>
+                          <span>{item.date}</span>
+                          <span>·</span>
+                          <span>{t(lang, 'paidByLabel', { name: payerName })}</span>
+                          <span>·</span>
+                          <span>
+                            {t(lang, 'deletedByMeta', { name: deletedActor })}
+                            {deletedTime ? ` (${deletedTime})` : ''}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="trash-actions">
+                        <button
+                          id={`btn-restore-${item.id}`}
+                          type="button"
+                          className="btn btn-soft btn-sm"
+                          onClick={() => onRestoreExpense && onRestoreExpense(item)}
+                        >
+                          <RotateCcw size={13} />
+                          {t(lang, 'restoreBtn')}
+                        </button>
+                        <button
+                          id={`btn-purge-${item.id}`}
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => {
+                            if (window.confirm(t(lang, 'purgeConfirm', { desc: item.description }))) {
+                              onPurgeExpense && onPurgeExpense(item);
+                            }
+                          }}
+                        >
+                          <Trash2 size={13} />
+                          {t(lang, 'purgeBtn')}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="trash-footer">
+                <button
+                  id="btn-empty-trash"
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    if (window.confirm(t(lang, 'emptyTrashConfirm', { n: deletedExpenses.length }))) {
+                      onEmptyTrash && onEmptyTrash();
+                    }
+                  }}
+                >
+                  <Trash2 size={13} />
+                  {t(lang, 'emptyTrashBtn')}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       )}
 
       <button

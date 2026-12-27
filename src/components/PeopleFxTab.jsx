@@ -58,7 +58,8 @@ export default function PeopleFxTab({
   };
 
   const handleTryRemoveMember = (person) => {
-    const usedInExpense = model.expenses.some(
+    const allExpenses = [...(model.expenses || []), ...(model.deletedExpenses || [])];
+    const usedInExpense = allExpenses.some(
       (exp) => exp.payerId === person.id || (exp.participantIds || []).includes(person.id),
     );
     const usedInProxy = model.proxyRules.some(

@@ -3,9 +3,7 @@ import QRCode from 'qrcode';
 import { X, Copy, Check, Share2, Lock } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { buildRoomHash } from '../sync/crypto.js';
-import { encodeSnapshotToHashParam } from '../sync/docModel.js';
-
-const MAX_SNAPSHOT_PARAM_LEN = 8000;
+import { encodeSnapshotToHashParam, MAX_SNAPSHOT_PARAM_LEN } from '../sync/docModel.js';
 
 export default function ShareModal({ lang, roomId, secretKey, doc, activityName, onClose }) {
   const qrCanvasRef = useRef(null);
