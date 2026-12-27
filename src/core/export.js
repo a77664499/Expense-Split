@@ -216,6 +216,7 @@ export function exportActivityJson(model) {
       expenses: model.expenses,
       deletedExpenses: model.deletedExpenses || [],
       proxyRules: model.proxyRules,
+      groups: model.groups || [],
       fxRates: model.fxRates,
       settledTransfers: model.settledTransfers || {},
     },
@@ -253,6 +254,7 @@ export function parseActivityJson(jsonStr) {
     expenses: data.expenses,
     deletedExpenses: Array.isArray(data.deletedExpenses) ? data.deletedExpenses : [],
     proxyRules: Array.isArray(data.proxyRules) ? data.proxyRules : [],
+    groups: Array.isArray(data.groups) ? data.groups : [],
     fxRates: data.fxRates && typeof data.fxRates === 'object' ? data.fxRates : {},
     settledTransfers: data.settledTransfers && typeof data.settledTransfers === 'object' ? data.settledTransfers : {},
   };

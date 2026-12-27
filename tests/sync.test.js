@@ -10,6 +10,7 @@ import { calculateBalances } from '../src/core/calculator.js';
 import { detectInAppBrowser } from '../src/sync/envCheck.js';
 import {
   addOrUpdateExpense,
+  addOrUpdateGroup,
   applySnapshotFromHashParam,
   clearRoomSyncMeta,
   createActivityDoc,
@@ -21,6 +22,8 @@ import {
   purgeExpense,
   readModelFromDoc,
   removeExpense,
+  removeGroup,
+  removePerson,
   removeProxyGroup,
   restoreExpense,
   saveRoomSyncMeta,
@@ -336,5 +339,88 @@ describe('Multi-person family proxy groups (setProxyGroup / removeProxyGroup / C
     const idsB = readModelFromDoc(docB).proxyRules.map((r) => r.coveredPersonId).sort();
     expect(idsA).toEqual(['c1', 'c2', 'helen']);
     expect(idsB).toEqual(['c1', 'c2', 'helen']);
+  });
+});
+
+describe('Step-1 initialGroups & custom quick-select groups CRDT lifecycle', () => {
+  it('initializes people, proxy rules, linked family group, and custom group from Step-1 initialGroups', () => {
+    const doc = createActivityDoc();
+    initializeActivityMeta(doc, {
+      id: 'room_grp_init',
+      name: 'Family Weekend',
+      date: '2026-12-27',
+      baseCurrency: 'HKD',
+      initialMembers: ['Peter'],
+      initialGroups: [
+        {
+          name: 'Stephen 一家',
+          members: ['Stephen', 'Helen', 'Child 1', 'Child 2'],
+          mergeBilling: true,
+        },
+        {
+          name: '大人組',
+          members: ['Stephen', 'Helen', 'Peter'],
+          mergeBilling: false,
+        },
+      ],
+    });
+
+    const model = readModelFromDoc(doc);
+    expect(model.people.map((p) => p.name).sort()).toEqual(['Child 1', 'Child 2', 'Helen', 'Peter', 'Stephen']);
+    expect(model.proxyRules).toHaveLength(3);
+    const stephen = model.people.find((p) => p.name === 'Stephen');
+    expect(model.proxyRules.every((r) => r.proxyPayerId === stephen.id)).toBe(true);
+
+    expect(model.groups).toHaveLength(2);
+    const familyGrp = model.groups.find((g) => g.linkedProxyPayerId === stephen.id);
+    const customGrp = model.groups.find((g) => !g.linkedProxyPayerId);
+    expect(familyGrp.name).toBe('Stephen 一家');
+    expect(familyGrp.memberIds).toHaveLength(4);
+    expect(customGrp.name).toBe('大人組');
+    expect(customGrp.memberIds).toHaveLength(3);
+
+    // Removing proxy group also cleans up linked family group while keeping custom group
+    removeProxyGroup(doc, stephen.id, 'Stephen');
+    const afterProxyRm = readModelFromDoc(doc);
+    expect(afterProxyRm.proxyRules).toHaveLength(0);
+    expect(afterProxyRm.groups.map((g) => g.name)).toEqual(['大人組']);
+  });
+
+  it('supports addOrUpdateGroup, removeGroup, removePerson cleanup, and CRDT convergence', () => {
+    const docA = createActivityDoc();
+    initializeActivityMeta(docA, {
+      id: 'room_grp_crdt',
+      name: 'CRDT Groups',
+      date: '2026-12-27',
+      baseCurrency: 'HKD',
+      initialMembers: [
+        { id: 'p1', name: 'Stephen' },
+        { id: 'p2', name: 'Helen' },
+        { id: 'p3', name: 'Peter' },
+      ],
+    });
+
+    const docB = createActivityDoc();
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
+
+    const g1 = addOrUpdateGroup(docA, { name: 'A車', memberIds: ['p1', 'p3'] }, 'Stephen');
+    const g2 = addOrUpdateGroup(docB, { name: '大人組', memberIds: ['p1', 'p2', 'p3'] }, 'Helen');
+
+    Y.applyUpdate(docA, Y.encodeStateAsUpdate(docB), 'remote');
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA), 'remote');
+
+    expect(readModelFromDoc(docA).groups.map((g) => g.name).sort()).toEqual(['A車', '大人組']);
+    expect(readModelFromDoc(docB).groups.map((g) => g.name).sort()).toEqual(['A車', '大人組']);
+
+    // Removing p3 drops 'A車' (< 2 members) and shrinks '大人組' to ['p1', 'p2']
+    removePerson(docA, 'p3', 'Stephen');
+    const afterRmPerson = readModelFromDoc(docA).groups;
+    expect(afterRmPerson.map((g) => g.id)).toEqual([g2]);
+    expect(afterRmPerson[0].memberIds.sort()).toEqual(['p1', 'p2']);
+
+    // Explicitly removing g2 clears groups
+    removeGroup(docA, g2, 'Stephen');
+    expect(readModelFromDoc(docA).groups).toHaveLength(0);
+    expect(g1).toBeTruthy();
   });
 });

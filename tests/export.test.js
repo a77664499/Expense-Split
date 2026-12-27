@@ -69,9 +69,17 @@ describe('Export utilities', () => {
     expect(csv).toContain('594.00'); // 500 * 1.1 * 1.08
   });
 
-  it('roundtrips JSON backup export and parse including deletedExpenses', () => {
+  it('roundtrips JSON backup export and parse including deletedExpenses and groups', () => {
     const modelWithTrash = {
       ...sampleModel,
+      groups: [
+        {
+          id: 'grp_adults',
+          name: 'Adults',
+          memberIds: ['karina', 'alice'],
+          linkedProxyPayerId: '',
+        },
+      ],
       deletedExpenses: [
         {
           id: 'e_trash',
@@ -91,6 +99,8 @@ describe('Export utilities', () => {
     expect(parsed.activity.name).toBe(sampleModel.activity.name);
     expect(parsed.people).toHaveLength(2);
     expect(parsed.expenses).toHaveLength(1);
+    expect(parsed.groups).toHaveLength(1);
+    expect(parsed.groups[0].name).toBe('Adults');
     expect(parsed.deletedExpenses).toHaveLength(1);
     expect(parsed.deletedExpenses[0].description).toBe('Cancelled Ferry');
   });

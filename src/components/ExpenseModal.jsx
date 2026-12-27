@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { X, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Home, Trash2, Users, X } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import {
   CURRENCY_LIST,
@@ -10,6 +10,12 @@ import {
   majorToMinor,
 } from '../core/currencies.js';
 import { resolveExpenseBaseMinor, splitExpense } from '../core/calculator.js';
+import { buildQuickSelectGroups, toggleGroupSelection } from '../core/groups.js';
+
+const DESC_PRESETS = {
+  'zh-HK': ['早餐', '午餐', '晚餐', '的士錢', '飲品小食', '門票', '酒店', '超市'],
+  en: ['Breakfast', 'Lunch', 'Dinner', 'Taxi', 'Drinks & Snacks', 'Tickets', 'Hotel', 'Groceries'],
+};
 
 export default function ExpenseModal({
   lang,
@@ -23,6 +29,12 @@ export default function ExpenseModal({
   const baseCurrency = model.activity.baseCurrency || 'HKD';
   const people = model.people || [];
   const allIds = people.map((p) => p.id);
+  const namesMap = useMemo(() => new Map(people.map((p) => [p.id, p.name])), [people]);
+  const quickGroups = useMemo(
+    () => buildQuickSelectGroups(model, lang),
+    [model.people, model.proxyRules, model.groups, lang],
+  );
+  const descPresets = DESC_PRESETS[lang] || DESC_PRESETS['zh-HK'];
 
   const initialCurrency = editingExpense?.originalCurrency || baseCurrency;
   const initialServiceBps = editingExpense?.serviceChargeBps || 0;
@@ -311,6 +323,26 @@ export default function ExpenseModal({
             </div>
           </div>
 
+          <div className="quick-preset-section">
+            <span className="quick-preset-label">{t(lang, 'descQuickLabel')}</span>
+            <div className="quick-preset-row">
+              {descPresets.map((preset, idx) => (
+                <button
+                  key={preset}
+                  id={`exp-desc-preset-${idx}`}
+                  type="button"
+                  className={`quick-preset-chip ${description.trim() === preset ? 'selected' : ''}`}
+                  onClick={() => {
+                    setDescription(preset);
+                    if (error) setError('');
+                  }}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="field">
             <label htmlFor="exp-remark">{t(lang, 'remarkLabel')}</label>
             <input
@@ -505,21 +537,82 @@ export default function ExpenseModal({
           </div>
 
           <div className="field">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-              <span className="field-label">{t(lang, 'participantsTitle')}</span>
-              <div style={{ display: 'flex', gap: 6 }}>
+            <div className="participant-header-row">
+              <div className="participant-header-left">
+                <span className="field-label">{t(lang, 'participantsTitle')}</span>
+                <span className="badge badge-neutral num" id="exp-selected-count">
+                  {t(lang, 'selectedCountBadge', { n: participantIds.length, total: allIds.length })}
+                </span>
+              </div>
+              <div className="participant-header-actions">
                 <button
+                  id="btn-select-all-participants"
                   type="button"
                   className="btn btn-ghost btn-sm"
                   onClick={() => setParticipantIds([...allIds])}
                 >
                   {t(lang, 'selectAll')}
                 </button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={handleInvert}>
+                <button
+                  id="btn-invert-participants"
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleInvert}
+                >
                   {t(lang, 'invertSelection')}
+                </button>
+                <button
+                  id="btn-clear-participants"
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setParticipantIds([])}
+                >
+                  {t(lang, 'clearSelection')}
                 </button>
               </div>
             </div>
+
+            {quickGroups.length > 0 && (
+              <div className="group-quick-box">
+                <span className="group-quick-label">{t(lang, 'quickGroupsLabel')}</span>
+                <div className="chip-group">
+                  {quickGroups.map((g) => {
+                    const selectedInGroup = g.memberIds.filter((id) => participantIds.includes(id)).length;
+                    const state =
+                      selectedInGroup === g.memberIds.length
+                        ? 'full'
+                        : selectedInGroup > 0
+                          ? 'partial'
+                          : 'empty';
+                    const safeId = g.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+                    return (
+                      <button
+                        key={g.id}
+                        id={`exp-group-${safeId}`}
+                        data-group-state={state}
+                        data-group-name={g.name}
+                        type="button"
+                        className={`group-quick-chip state-${state}`}
+                        title={g.memberIds.map((id) => namesMap.get(id) || id).join(', ')}
+                        onClick={() => setParticipantIds((prev) => toggleGroupSelection(prev, g.memberIds, allIds))}
+                      >
+                        {g.kind === 'family' ? <Home size={13} /> : <Users size={13} />}
+                        <span>{g.name}</span>
+                        <span className="group-count-pill num">
+                          {selectedInGroup}/{g.memberIds.length}
+                        </span>
+                        {state === 'full' && <Check size={13} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {quickGroups.length > 0 && (
+              <span className="individual-members-label">{t(lang, 'individualMembersHint')}</span>
+            )}
+
             <div className="chip-group">
               {people.map((person) => {
                 const selected = participantIds.includes(person.id);

@@ -18,12 +18,14 @@ import { buildActivityReport } from '../core/calculator.js';
 import { buildRoomHash } from '../sync/crypto.js';
 import {
   addOrUpdateExpense,
+  addOrUpdateGroup,
   addOrUpdatePerson,
   emptyTrash,
   encodeSnapshotToHashParam,
   MAX_SNAPSHOT_PARAM_LEN,
   purgeExpense,
   removeExpense,
+  removeGroup,
   removePerson,
   removeProxyGroup,
   removeProxyRule,
@@ -463,6 +465,8 @@ export default function ActivityRoom({
               onRemoveProxy={(covered) => removeProxyRule(doc, covered, actorName)}
               onSetProxyGroup={(payerId, coveredIds) => setProxyGroup(doc, payerId, coveredIds, actorName)}
               onRemoveProxyGroup={(payerId) => removeProxyGroup(doc, payerId, actorName)}
+              onSaveGroup={(grp) => addOrUpdateGroup(doc, grp, actorName)}
+              onRemoveGroup={(groupId) => removeGroup(doc, groupId, actorName)}
               onSetFxRate={(code, rate) => setFxRate(doc, code, rate, actorName)}
               onBatchSetFxRates={(rates) => setMultipleFxRates(doc, rates, actorName)}
               onChangeBaseCurrency={(base) => updateActivityMeta(doc, { baseCurrency: base }, actorName)}

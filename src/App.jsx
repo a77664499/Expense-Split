@@ -135,7 +135,7 @@ export default function App() {
     setActiveRoom({ roomId, secretKey, snapshotParam: '' });
   };
 
-  const handleCreateActivity = ({ name, date, baseCurrency, initialMembers, myName }) => {
+  const handleCreateActivity = ({ name, date, baseCurrency, initialMembers, initialGroups = [], myName }) => {
     const { roomId, secretKey } = generateRoomCredentials();
     enterRoom(roomId, secretKey, {
       myName,
@@ -146,6 +146,7 @@ export default function App() {
           date,
           baseCurrency,
           initialMembers,
+          initialGroups,
           settlementMode: 'coordinator',
         });
       },

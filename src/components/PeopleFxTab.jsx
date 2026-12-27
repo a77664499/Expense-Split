@@ -3,10 +3,12 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Home,
   Plus,
   RefreshCw,
   RotateCcw,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { t } from '../i18n/translations.js';
@@ -17,6 +19,7 @@ import {
   getDefaultRatesForBase,
 } from '../core/currencies.js';
 import { validateProxyRules } from '../core/calculator.js';
+import { buildQuickSelectGroups } from '../core/groups.js';
 
 export default function PeopleFxTab({
   lang,
@@ -28,6 +31,8 @@ export default function PeopleFxTab({
   onRemoveProxy,
   onSetProxyGroup,
   onRemoveProxyGroup,
+  onSaveGroup,
+  onRemoveGroup,
   onSetFxRate,
   onBatchSetFxRates,
   onChangeBaseCurrency,
@@ -39,6 +44,12 @@ export default function PeopleFxTab({
   const [selectedCoveredIds, setSelectedCoveredIds] = useState([]);
   const [proxyError, setProxyError] = useState('');
   const proxyBuilderRef = useRef(null);
+
+  const [editingGroupId, setEditingGroupId] = useState('');
+  const [groupName, setGroupName] = useState('');
+  const [groupMemberIds, setGroupMemberIds] = useState([]);
+  const [groupError, setGroupError] = useState('');
+  const groupBuilderRef = useRef(null);
 
   const [fetchingFx, setFetchingFx] = useState(false);
   const [fxNotice, setFxNotice] = useState('');
@@ -225,6 +236,62 @@ export default function PeopleFxTab({
     setProxyError('');
   };
 
+  const { familyGroups, customGroups } = useMemo(() => {
+    const allQuick = buildQuickSelectGroups(model, lang);
+    return {
+      familyGroups: allQuick.filter((g) => g.kind === 'family'),
+      customGroups: allQuick.filter((g) => g.kind === 'custom'),
+    };
+  }, [model.people, model.proxyRules, model.groups, lang]);
+
+  const toggleGroupMember = (personId) => {
+    setGroupError('');
+    setGroupMemberIds((prev) =>
+      prev.includes(personId) ? prev.filter((id) => id !== personId) : [...prev, personId],
+    );
+  };
+
+  const resetGroupForm = () => {
+    setEditingGroupId('');
+    setGroupName('');
+    setGroupMemberIds([]);
+    setGroupError('');
+  };
+
+  const handleSaveCustomGroup = () => {
+    const cleanName = groupName.trim();
+    if (!cleanName || groupMemberIds.length < 2) {
+      setGroupError(t(lang, 'groupMinMembersErr'));
+      return;
+    }
+    if (onSaveGroup) {
+      onSaveGroup({
+        id: editingGroupId || undefined,
+        name: cleanName,
+        memberIds: groupMemberIds,
+        linkedProxyPayerId: '',
+      });
+    }
+    resetGroupForm();
+  };
+
+  const handleEditCustomGroup = (grp) => {
+    setEditingGroupId(grp.id);
+    setGroupName(grp.name);
+    setGroupMemberIds([...grp.memberIds]);
+    setGroupError('');
+    groupBuilderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const handleDeleteCustomGroup = (grpId) => {
+    if (onRemoveGroup) {
+      onRemoveGroup(grpId);
+    }
+    if (editingGroupId === grpId) {
+      resetGroupForm();
+    }
+  };
+
   const handleFetchLive = async () => {
     setFetchingFx(true);
     setFxNotice('');
@@ -337,6 +404,10 @@ export default function PeopleFxTab({
           <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--ink-600)' }}>
             {t(lang, 'proxyDesc')}
           </p>
+          <div className="proxy-auto-tip">
+            <Home size={14} style={{ flexShrink: 0 }} />
+            <span>{t(lang, 'proxyAutoGroupTip')}</span>
+          </div>
 
           {(() => {
             const existingForPayer = proxyPayerId ? (existingCoveredByPayer.get(proxyPayerId) || []) : [];
@@ -549,6 +620,152 @@ export default function PeopleFxTab({
                           </span>
                         );
                       })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Quick-Select Groups */}
+      <div className="surface-card" id="card-custom-groups">
+        <div className="surface-card-header">
+          <h2>{t(lang, 'customGroupsTitle')}</h2>
+          <span className="badge badge-ice num">{familyGroups.length + customGroups.length}</span>
+        </div>
+        <div className="surface-card-body">
+          <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--ink-600)' }}>
+            {t(lang, 'customGroupsDesc')}
+          </p>
+
+          {familyGroups.length > 0 && (
+            <div style={{ marginBottom: 12 }}>
+              <div className="proxy-groups-heading">{t(lang, 'autoFamilyGroupsHeading')}</div>
+              <div className="auto-family-chips">
+                {familyGroups.map((fg) => (
+                  <span key={fg.id} className="auto-family-pill" data-auto-family={fg.name}>
+                    <Home size={13} />
+                    <span>{fg.name}</span>
+                    <span className="badge badge-navy num">{fg.memberIds.length}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="proxy-builder" ref={groupBuilderRef}>
+            <div className="field">
+              <label htmlFor="group-name-input">{t(lang, 'groupNameLabel')}</label>
+              <input
+                id="group-name-input"
+                className="input"
+                value={groupName}
+                onChange={(e) => {
+                  setGroupName(e.target.value);
+                  if (groupError) setGroupError('');
+                }}
+                placeholder={t(lang, 'groupNamePlaceholder')}
+              />
+            </div>
+
+            <div className="field">
+              <span className="field-label">{t(lang, 'groupMembersLabel')}</span>
+              {people.length < 2 ? (
+                <p className="proxy-empty-hint">{t(lang, 'proxyNoOtherMembers')}</p>
+              ) : (
+                <div className="chip-group" role="group" aria-label={t(lang, 'groupMembersLabel')}>
+                  {people.map((p) => {
+                    const selected = groupMemberIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        id={`custom-group-member-${p.id}`}
+                        type="button"
+                        className={`choice-chip ${selected ? 'selected' : ''}`}
+                        aria-pressed={selected}
+                        onClick={() => toggleGroupMember(p.id)}
+                      >
+                        {selected && <Check size={14} />}
+                        <span>{p.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {groupError && <div className="error-box">{groupError}</div>}
+
+            <div className="proxy-builder-actions">
+              <button
+                id="btn-save-custom-group"
+                type="button"
+                className="btn btn-primary"
+                onClick={handleSaveCustomGroup}
+              >
+                {editingGroupId ? <Check size={16} /> : <Plus size={16} />}
+                {editingGroupId ? t(lang, 'updateGroupBtn') : t(lang, 'saveGroupBtn')}
+              </button>
+              {editingGroupId && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={resetGroupForm}>
+                  {t(lang, 'cancel')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {customGroups.length === 0 ? (
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-400)' }}>
+              {t(lang, 'noCustomGroups')}
+            </p>
+          ) : (
+            <div>
+              <div className="proxy-groups-heading">{t(lang, 'customGroupsHeading')}</div>
+              <div className="proxy-group-list">
+                {customGroups.map((grp) => (
+                  <div
+                    key={grp.id}
+                    className={`custom-group-card ${editingGroupId === grp.id ? 'editing' : ''}`}
+                    data-custom-group={grp.name}
+                  >
+                    <div className="proxy-group-header">
+                      <div className="proxy-group-payer">
+                        <span className="avatar-dot">
+                          <Users size={15} />
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="proxy-group-payer-name">{grp.name}</div>
+                          <div className="proxy-group-sub">
+                            <span className="badge badge-neutral num">{t(lang, 'membersCount', { n: grp.memberIds.length })}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="proxy-group-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleEditCustomGroup(grp)}
+                        >
+                          {t(lang, 'edit')}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon"
+                          onClick={() => handleDeleteCustomGroup(grp.id)}
+                          aria-label={`${t(lang, 'delete')} ${grp.name}`}
+                        >
+                          <Trash2 size={15} style={{ color: 'var(--danger-600)' }} />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="proxy-covered-chips">
+                      {grp.memberIds.map((id) => (
+                        <span key={id} className="badge badge-ice">
+                          {namesMap.get(id) || id}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 ))}

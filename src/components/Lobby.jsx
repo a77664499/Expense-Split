@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Home,
   Plus,
   Sparkles,
   Upload,
@@ -37,6 +38,12 @@ export default function Lobby({
   const [baseCurrency, setBaseCurrency] = useState('HKD');
   const [memberDraft, setMemberDraft] = useState('');
   const [members, setMembers] = useState([]);
+  const [initialGroups, setInitialGroups] = useState([]);
+  const [showGroupForm, setShowGroupForm] = useState(false);
+  const [groupNameDraft, setGroupNameDraft] = useState('');
+  const [groupMembersDraft, setGroupMembersDraft] = useState('');
+  const [groupMergeBilling, setGroupMergeBilling] = useState(true);
+  const [groupError, setGroupError] = useState('');
   const [myName, setMyName] = useState('');
   const [error, setError] = useState('');
   const [importError, setImportError] = useState('');
@@ -49,24 +56,72 @@ export default function Lobby({
     [savedActivities],
   );
 
+  const resetCreateForm = () => {
+    setName('');
+    setMemberDraft('');
+    setMembers([]);
+    setInitialGroups([]);
+    setShowGroupForm(false);
+    setGroupNameDraft('');
+    setGroupMembersDraft('');
+    setGroupMergeBilling(true);
+    setGroupError('');
+    setMyName('');
+    setError('');
+  };
+
+  const mergeUniqueNames = (baseList, rawNames) => {
+    const existing = new Set(baseList.map((m) => m.toLowerCase()));
+    const next = [...baseList];
+    for (const p of rawNames) {
+      if (!existing.has(p.toLowerCase())) {
+        existing.add(p.toLowerCase());
+        next.push(p);
+      }
+    }
+    return next;
+  };
+
   const addDraftMembers = (rawText) => {
     const parts = rawText
       .split(/[,，\n]+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (!parts.length) return;
-    setMembers((prev) => {
-      const existing = new Set(prev.map((m) => m.toLowerCase()));
-      const next = [...prev];
-      for (const p of parts) {
-        if (!existing.has(p.toLowerCase())) {
-          existing.add(p.toLowerCase());
-          next.push(p);
-        }
-      }
-      return next;
-    });
+    setMembers((prev) => mergeUniqueNames(prev, parts));
     setMemberDraft('');
+  };
+
+  const handleAddCreateGroup = () => {
+    const parts = groupMembersDraft
+      .split(/[,，\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const unique = mergeUniqueNames([], parts);
+    if (unique.length < 2) {
+      setGroupError(t(lang, 'createGroupMinMembersErr'));
+      return;
+    }
+    const resolvedName = groupNameDraft.trim() || (
+      groupMergeBilling
+        ? t(lang, 'familyGroupDefaultName', { name: unique[0] })
+        : t(lang, 'customGroupDefaultName', { name: unique[0], n: unique.length })
+    );
+    setInitialGroups((prev) => [
+      ...prev,
+      {
+        id: `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: resolvedName,
+        members: unique,
+        mergeBilling: groupMergeBilling,
+      },
+    ]);
+    setMembers((prev) => mergeUniqueNames(prev, unique));
+    setGroupNameDraft('');
+    setGroupMembersDraft('');
+    setGroupMergeBilling(true);
+    setGroupError('');
+    setShowGroupForm(false);
   };
 
   const handleMemberKeyDown = (e) => {
@@ -88,16 +143,12 @@ export default function Lobby({
       .split(/[,，\n]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const mergedMembers = [...members];
-    const seen = new Set(mergedMembers.map((m) => m.toLowerCase()));
-    for (const p of pending) {
-      if (!seen.has(p.toLowerCase())) {
-        seen.add(p.toLowerCase());
-        mergedMembers.push(p);
-      }
+    let mergedMembers = mergeUniqueNames(members, pending);
+    for (const grp of initialGroups) {
+      mergedMembers = mergeUniqueNames(mergedMembers, grp.members || []);
     }
     const cleanMyName = myName.trim();
-    if (cleanMyName && !seen.has(cleanMyName.toLowerCase())) {
+    if (cleanMyName && !mergedMembers.some((m) => m.toLowerCase() === cleanMyName.toLowerCase())) {
       mergedMembers.unshift(cleanMyName);
     }
 
@@ -106,13 +157,20 @@ export default function Lobby({
       return;
     }
 
-    setError('');
+    const groupsToPass = initialGroups.map((g) => ({
+      name: g.name,
+      members: g.members,
+      mergeBilling: g.mergeBilling,
+    }));
+
     setShowCreate(false);
+    resetCreateForm();
     onCreateActivity({
       name: cleanName,
       date,
       baseCurrency,
       initialMembers: mergedMembers,
+      initialGroups: groupsToPass,
       myName: cleanMyName,
     });
   };
@@ -442,6 +500,104 @@ export default function Lobby({
                 )}
               </div>
 
+              <div className="field create-group-section">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="field-label">{t(lang, 'createGroupsLabel')}</span>
+                  <button
+                    id="btn-toggle-create-group"
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      setGroupError('');
+                      setShowGroupForm((v) => !v);
+                    }}
+                  >
+                    <Plus size={14} />
+                    {t(lang, 'createAddGroupToggle')}
+                  </button>
+                </div>
+
+                {initialGroups.length > 0 && (
+                  <div className="create-group-pills">
+                    {initialGroups.map((grp) => (
+                      <span key={grp.id} className="create-group-pill" data-create-group={grp.name}>
+                        {grp.mergeBilling ? <Home size={13} /> : <Users size={13} />}
+                        <span className="create-group-pill-title">{grp.name}</span>
+                        <span className="badge badge-neutral num">{grp.members.length}</span>
+                        {grp.mergeBilling && (
+                          <span className="create-group-pill-meta">
+                            · {t(lang, 'createGroupPayerTag', { name: grp.members[0] })}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="proxy-covered-remove"
+                          onClick={() => setInitialGroups((prev) => prev.filter((x) => x.id !== grp.id))}
+                          aria-label={`${t(lang, 'delete')} ${grp.name}`}
+                        >
+                          <X size={13} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {showGroupForm && (
+                  <div className="create-group-box">
+                    {groupError && <div className="error-box">{groupError}</div>}
+                    <div className="field">
+                      <label htmlFor="create-group-name">{t(lang, 'createGroupNameLabel')}</label>
+                      <input
+                        id="create-group-name"
+                        className="input input-sm"
+                        value={groupNameDraft}
+                        onChange={(e) => setGroupNameDraft(e.target.value)}
+                        placeholder={t(lang, 'createGroupNamePlaceholder')}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="create-group-members">{t(lang, 'createGroupMembersLabel')}</label>
+                      <input
+                        id="create-group-members"
+                        className="input input-sm"
+                        value={groupMembersDraft}
+                        onChange={(e) => setGroupMembersDraft(e.target.value)}
+                        placeholder={t(lang, 'createGroupMembersPlaceholder')}
+                      />
+                    </div>
+                    <label className="checkbox-row" style={{ fontSize: 12.5 }}>
+                      <input
+                        id="chk-create-group-merge"
+                        type="checkbox"
+                        checked={groupMergeBilling}
+                        onChange={(e) => setGroupMergeBilling(e.target.checked)}
+                      />
+                      <span>{t(lang, 'createGroupMergeBilling')}</span>
+                    </label>
+                    <div className="proxy-builder-actions">
+                      <button
+                        id="btn-confirm-create-group"
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={handleAddCreateGroup}
+                      >
+                        {t(lang, 'createGroupConfirmBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setGroupError('');
+                          setShowGroupForm(false);
+                        }}
+                      >
+                        {t(lang, 'cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="field">
                 <label htmlFor="create-my-name">{t(lang, 'myNameLabel')}</label>
                 <input
@@ -454,7 +610,14 @@ export default function Lobby({
               </div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn btn-secondary" onClick={() => setShowCreate(false)}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowCreate(false);
+                  resetCreateForm();
+                }}
+              >
                 {t(lang, 'cancel')}
               </button>
               <button id="btn-create-submit" type="submit" className="btn btn-primary">

@@ -27,6 +27,7 @@ export function getMaps(doc) {
     people: doc.getMap('people'),
     expenses: doc.getMap('expenses'),
     proxies: doc.getMap('proxies'),
+    groups: doc.getMap('groups'),
     fxRates: doc.getMap('fxRates'),
     settledTransfers: doc.getMap('settledTransfers'),
     auditLog: doc.getArray('auditLog'),
@@ -39,12 +40,21 @@ export function mutateDoc(doc, fn, origin = 'local') {
   }, origin);
 }
 
-export function initializeActivityMeta(doc, { id, name, date, baseCurrency = 'HKD', settlementMode = 'coordinator', initialMembers = [], isDemo = false }) {
+export function initializeActivityMeta(doc, {
+  id,
+  name,
+  date,
+  baseCurrency = 'HKD',
+  settlementMode = 'coordinator',
+  initialMembers = [],
+  initialGroups = [],
+  isDemo = false,
+}) {
   const now = new Date().toISOString();
   const base = String(baseCurrency || 'HKD').toUpperCase();
   const defaultRates = getDefaultRatesForBase(base);
 
-  mutateDoc(doc, ({ meta, people, fxRates, auditLog }) => {
+  mutateDoc(doc, ({ meta, people, proxies, groups, fxRates, auditLog }) => {
     meta.set('id', id);
     meta.set('name', name);
     meta.set('date', date);
@@ -59,18 +69,103 @@ export function initializeActivityMeta(doc, { id, name, date, baseCurrency = 'HK
       fxRates.set(code, rate);
     }
 
-    initialMembers.forEach((member, idx) => {
+    const nameToId = new Map();
+    let nextOrder = 0;
+    initialMembers.forEach((member) => {
       const cleanName = typeof member === 'string' ? member.trim() : String(member.name || '').trim();
       if (!cleanName) return;
+      const lower = cleanName.toLowerCase();
+      if (nameToId.has(lower)) return;
+      nextOrder += 1;
       const personId = typeof member === 'object' && member.id ? member.id : makeId('person');
       people.set(personId, {
         id: personId,
         name: cleanName,
-        order: idx + 1,
+        order: typeof member === 'object' && Number.isFinite(member.order) ? member.order : nextOrder,
         fpsId: (typeof member === 'object' && member.fpsId) || '',
         paymeUrl: (typeof member === 'object' && member.paymeUrl) || '',
         createdAt: now,
       });
+      nameToId.set(lower, personId);
+    });
+
+    const wouldCreateProxyCycle = (coveredId, payerId) => {
+      if (coveredId === payerId) return true;
+      const seen = new Set([coveredId]);
+      let curr = payerId;
+      while (proxies.has(curr)) {
+        if (seen.has(curr)) return true;
+        seen.add(curr);
+        curr = proxies.get(curr)?.proxyPayerId;
+        if (!curr) break;
+      }
+      return false;
+    };
+
+    (initialGroups || []).forEach((grp) => {
+      if (!grp || !Array.isArray(grp.members)) return;
+      const memberIds = [];
+      const seenMemberIds = new Set();
+      for (const rawName of grp.members) {
+        const cleanMemberName = String(rawName || '').trim();
+        if (!cleanMemberName) continue;
+        const lower = cleanMemberName.toLowerCase();
+        let pid = nameToId.get(lower);
+        if (!pid) {
+          nextOrder += 1;
+          pid = makeId('person');
+          people.set(pid, {
+            id: pid,
+            name: cleanMemberName,
+            order: nextOrder,
+            fpsId: '',
+            paymeUrl: '',
+            createdAt: now,
+          });
+          nameToId.set(lower, pid);
+        }
+        if (!seenMemberIds.has(pid)) {
+          seenMemberIds.add(pid);
+          memberIds.push(pid);
+        }
+      }
+      if (memberIds.length < 2) return;
+
+      const payerId = memberIds[0];
+      const payerName = people.get(payerId)?.name || payerId;
+      const groupName = String(grp.name || '').trim() || (
+        grp.mergeBilling ? `${payerName} 一家` : `${payerName} (${memberIds.length})`
+      );
+      const grpId = makeId('grp');
+
+      if (grp.mergeBilling) {
+        for (const coveredId of memberIds.slice(1)) {
+          if (!wouldCreateProxyCycle(coveredId, payerId)) {
+            proxies.set(coveredId, {
+              coveredPersonId: coveredId,
+              proxyPayerId: payerId,
+              updatedAt: now,
+            });
+          }
+        }
+        groups.set(grpId, {
+          id: grpId,
+          name: groupName,
+          memberIds,
+          linkedProxyPayerId: payerId,
+          createdAt: now,
+          updatedAt: now,
+        });
+      } else {
+        groups.set(grpId, {
+          id: grpId,
+          name: groupName,
+          memberIds,
+          linkedProxyPayerId: '',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
     });
 
     auditLog.push([
@@ -86,7 +181,7 @@ export function initializeActivityMeta(doc, { id, name, date, baseCurrency = 'HK
 }
 
 export function readModelFromDoc(doc) {
-  const { meta, people, expenses, proxies, fxRates, settledTransfers, auditLog } = getMaps(doc);
+  const { meta, people, expenses, proxies, groups, fxRates, settledTransfers, auditLog } = getMaps(doc);
   const baseCurrency = String(meta.get('baseCurrency') || 'HKD').toUpperCase();
   const defaultRates = getDefaultRatesForBase(baseCurrency);
 
@@ -132,6 +227,17 @@ export function readModelFromDoc(doc) {
     }
   });
 
+  const groupList = [];
+  groups.forEach((val) => {
+    if (val && typeof val === 'object' && val.id) {
+      groupList.push({
+        ...val,
+        memberIds: Array.isArray(val.memberIds) ? [...val.memberIds] : [],
+      });
+    }
+  });
+  groupList.sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')) || String(a.name || '').localeCompare(String(b.name || '')));
+
   const settledObj = {};
   settledTransfers.forEach((val, key) => {
     if (val && typeof val === 'object') {
@@ -157,6 +263,7 @@ export function readModelFromDoc(doc) {
     expenses: expenseList,
     deletedExpenses: deletedExpenseList,
     proxyRules: proxyList,
+    groups: groupList,
     fxRates: fxObj,
     settledTransfers: settledObj,
     auditLog: auditList,
@@ -223,14 +330,28 @@ export function addOrUpdatePerson(doc, person, actor = '') {
 }
 
 export function removePerson(doc, personId, actor = '') {
-  mutateDoc(doc, ({ meta, people, auditLog }) => {
+  mutateDoc(doc, ({ meta, people, groups, auditLog }) => {
     const existing = people.get(personId);
     if (!existing) return;
     people.delete(personId);
     if (meta.get('coordinatorPersonId') === personId) {
       meta.set('coordinatorPersonId', '');
     }
-    meta.set('updatedAt', new Date().toISOString());
+    const now = new Date().toISOString();
+    const toDelete = [];
+    const toUpdate = [];
+    groups.forEach((val, key) => {
+      if (!val || !Array.isArray(val.memberIds) || !val.memberIds.includes(personId)) return;
+      const remaining = val.memberIds.filter((id) => id !== personId);
+      if (remaining.length < 2) {
+        toDelete.push(key);
+      } else {
+        toUpdate.push([key, { ...val, memberIds: remaining, updatedAt: now }]);
+      }
+    });
+    for (const key of toDelete) groups.delete(key);
+    for (const [key, nextVal] of toUpdate) groups.set(key, nextVal);
+    meta.set('updatedAt', now);
     pushAudit(auditLog, actor, 'REMOVE_PERSON', existing.name);
   });
 }
@@ -390,20 +511,63 @@ export function setProxyGroup(doc, proxyPayerId, coveredPersonIds, actor = '') {
 
 export function removeProxyGroup(doc, proxyPayerId, actor = '') {
   if (!proxyPayerId) return;
-  mutateDoc(doc, ({ meta, people, proxies, auditLog }) => {
+  mutateDoc(doc, ({ meta, people, proxies, groups, auditLog }) => {
     const toRemove = [];
     proxies.forEach((val, key) => {
       if (val?.proxyPayerId === proxyPayerId) {
         toRemove.push(key);
       }
     });
-    if (toRemove.length === 0) return;
+    const linkedGroupsToRemove = [];
+    groups.forEach((val, key) => {
+      if (val?.linkedProxyPayerId === proxyPayerId) {
+        linkedGroupsToRemove.push(key);
+      }
+    });
+    if (toRemove.length === 0 && linkedGroupsToRemove.length === 0) return;
     for (const key of toRemove) {
       proxies.delete(key);
+    }
+    for (const key of linkedGroupsToRemove) {
+      groups.delete(key);
     }
     meta.set('updatedAt', new Date().toISOString());
     const pName = people.get(proxyPayerId)?.name || proxyPayerId;
     pushAudit(auditLog, actor, 'REMOVE_PROXY_GROUP', pName);
+  });
+}
+
+export function addOrUpdateGroup(doc, group, actor = '') {
+  const now = new Date().toISOString();
+  const id = group?.id || makeId('grp');
+  const cleanName = String(group?.name || '').trim();
+  const memberIds = [...new Set((group?.memberIds || []).filter(Boolean))];
+  if (!cleanName || memberIds.length < 2) return null;
+  mutateDoc(doc, ({ meta, groups, auditLog }) => {
+    const existing = groups.get(id);
+    const record = {
+      id,
+      name: cleanName,
+      memberIds,
+      linkedProxyPayerId: String(group?.linkedProxyPayerId ?? existing?.linkedProxyPayerId ?? ''),
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    };
+    groups.set(id, record);
+    meta.set('updatedAt', now);
+    pushAudit(auditLog, actor, existing ? 'UPDATE_GROUP' : 'ADD_GROUP', cleanName);
+  });
+  return id;
+}
+
+export function removeGroup(doc, groupId, actor = '') {
+  if (!groupId) return;
+  mutateDoc(doc, ({ meta, groups, auditLog }) => {
+    const existing = groups.get(groupId);
+    if (!existing) return;
+    groups.delete(groupId);
+    meta.set('updatedAt', new Date().toISOString());
+    pushAudit(auditLog, actor, 'REMOVE_GROUP', existing.name || groupId);
   });
 }
 
@@ -450,7 +614,7 @@ export function importModelIntoDoc(doc, model, roomId) {
   const base = String(model.activity?.baseCurrency || 'HKD').toUpperCase();
   const defaultRates = getDefaultRatesForBase(base);
 
-  mutateDoc(doc, ({ meta, people, expenses, proxies, fxRates, settledTransfers, auditLog }) => {
+  mutateDoc(doc, ({ meta, people, expenses, proxies, groups, fxRates, settledTransfers, auditLog }) => {
     meta.set('id', roomId);
     meta.set('name', model.activity.name);
     meta.set('date', model.activity.date || now.slice(0, 10));
@@ -481,6 +645,15 @@ export function importModelIntoDoc(doc, model, roomId) {
     }
     for (const r of model.proxyRules || []) {
       proxies.set(r.coveredPersonId, { ...r, updatedAt: now });
+    }
+    for (const g of model.groups || []) {
+      if (g && g.id) {
+        groups.set(g.id, {
+          ...g,
+          memberIds: Array.isArray(g.memberIds) ? [...g.memberIds] : [],
+          updatedAt: g.updatedAt || now,
+        });
+      }
     }
     for (const [k, v] of Object.entries(model.settledTransfers || {})) {
       settledTransfers.set(k, { ...v });
