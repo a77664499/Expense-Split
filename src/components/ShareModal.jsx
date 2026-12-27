@@ -1,15 +1,26 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { X, Copy, Check, Share2, Lock, ShieldAlert } from 'lucide-react';
+import { X, Copy, Check, Share2, Lock, ShieldAlert, KeyRound } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { buildRoomHash } from '../sync/crypto.js';
 import { encodeSnapshotToHashParam, MAX_SNAPSHOT_PARAM_LEN } from '../sync/docModel.js';
 import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
-export default function ShareModal({ lang, roomId, secretKey, doc, activityName, onClose }) {
+export default function ShareModal({
+  lang,
+  roomId,
+  secretKey,
+  doc,
+  activityName,
+  onRotateKey,
+  isRevoked = false,
+  justRotated = false,
+  onClose,
+}) {
   const qrCanvasRef = useRef(null);
   const [copiedType, setCopiedType] = useState('');
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [rotating, setRotating] = useState(false);
 
   const { liveUrl, snapshotUrl, snapshotKb, snapshotTooLarge } = useMemo(() => {
     const base = `${window.location.origin}${window.location.pathname}`;
@@ -121,6 +132,26 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
     });
   };
 
+  const requestRotateKey = () => {
+    if (!onRotateKey || rotating || isRevoked) return;
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmRotateKeyTitle'),
+      summaryLines: [{ label: t(lang, 'summaryActivity'), value: activityName }],
+      warnings: [t(lang, 'warnRotateKey1'), t(lang, 'warnRotateKey2'), t(lang, 'warnRotateKey3')],
+      confirmLabel: t(lang, 'confirmRotateKeyBtn'),
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        setRotating(true);
+        try {
+          await onRotateKey();
+        } finally {
+          setRotating(false);
+        }
+      },
+    });
+  };
+
   return (
     <div
       className="modal-backdrop"
@@ -142,6 +173,13 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
         </div>
 
         <div className="modal-body">
+          {justRotated && (
+            <div className="info-banner" id="share-rotated-banner" role="status" style={{ background: '#e7f8ef', borderColor: '#69c99b', color: '#0e5a37', fontWeight: 600 }}>
+              <KeyRound size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{t(lang, 'shareRotatedBanner')}</span>
+            </div>
+          )}
+
           <div className="security-notice-banner tone-danger" id="share-security-banner" role="alert">
             <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
             <span>{t(lang, 'shareSecurityBanner')}</span>
@@ -212,6 +250,26 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
             </span>
             <canvas ref={qrCanvasRef} id="share-qr-canvas" />
           </div>
+
+          {!isRevoked && onRotateKey && (
+            <div className="rotate-key-box" id="rotate-key-section">
+              <div className="rotate-key-title">
+                <KeyRound size={15} />
+                <span>{t(lang, 'rotateKeySectionTitle')}</span>
+              </div>
+              <p className="rotate-key-desc">{t(lang, 'rotateKeyDesc')}</p>
+              <button
+                id="btn-rotate-room-key"
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={rotating}
+                onClick={requestRotateKey}
+              >
+                <KeyRound size={14} />
+                {rotating ? t(lang, 'rotateKeyWorking') : t(lang, 'rotateKeyBtn')}
+              </button>
+            </div>
+          )}
 
           <div className="preview-box" style={{ fontSize: 12.5, alignItems: 'flex-start', gap: 8 }}>
             <Lock size={15} style={{ flexShrink: 0, marginTop: 2 }} />

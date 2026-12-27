@@ -221,7 +221,8 @@ export function validateProxyRules(people, proxyRules) {
   return byCovered;
 }
 
-export function calculateBalances(model) {
+export function calculateBalances(model, options = {}) {
+  const { allowInvalidExpenses = false } = options;
   const baseCurrency = String(model.activity?.baseCurrency || model.activity?.currency || 'HKD').toUpperCase();
   const fxRates = model.fxRates || {};
   const people = [...(model.people || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -242,26 +243,65 @@ export function calculateBalances(model) {
   );
 
   const resolvedExpenses = [];
+  const flaggedExpenses = [];
   let totalBaseMinor = 0;
 
   for (const expense of model.expenses || []) {
-    if (!balancesMap.has(expense.payerId)) {
-      throw new Error(`Expense payer is unknown: ${expense.payerId}`);
+    let resolved;
+    let allocations;
+    if (allowInvalidExpenses) {
+      try {
+        if (!balancesMap.has(expense.payerId)) {
+          throw new Error(`Expense payer is unknown: ${expense.payerId}`);
+        }
+        resolved = resolveExpenseBaseMinor(expense, baseCurrency, fxRates);
+        allocations = splitExpense(resolved.baseAmountMinor, expense.participantIds, expense.payerId, {
+          splitMode: expense.splitMode || 'equal',
+          weights: expense.weights,
+          exactSharesMinor: expense.exactSharesMinor,
+        });
+        for (const allocation of allocations) {
+          if (!balancesMap.has(allocation.personId)) {
+            throw new Error(`Expense participant is unknown: ${allocation.personId}`);
+          }
+        }
+      } catch (err) {
+        const msg = err?.message || String(err);
+        const rawMinor = Number(expense.originalAmountMinor ?? expense.amountMinor);
+        let flagReason = 'invalid_expense';
+        if (!Number.isSafeInteger(rawMinor) || rawMinor <= 0) {
+          flagReason = 'zero_amount';
+        } else if (/Converted base amount|Adjusted amount/i.test(msg)) {
+          flagReason = 'converted_zero';
+        }
+        flaggedExpenses.push({
+          ...expense,
+          flagReason,
+          flagError: msg,
+        });
+        continue;
+      }
+    } else {
+      if (!balancesMap.has(expense.payerId)) {
+        throw new Error(`Expense payer is unknown: ${expense.payerId}`);
+      }
+      resolved = resolveExpenseBaseMinor(expense, baseCurrency, fxRates);
+      allocations = splitExpense(resolved.baseAmountMinor, expense.participantIds, expense.payerId, {
+        splitMode: expense.splitMode || 'equal',
+        weights: expense.weights,
+        exactSharesMinor: expense.exactSharesMinor,
+      });
+      for (const allocation of allocations) {
+        if (!balancesMap.has(allocation.personId)) {
+          throw new Error(`Expense participant is unknown: ${allocation.personId}`);
+        }
+      }
     }
-    const resolved = resolveExpenseBaseMinor(expense, baseCurrency, fxRates);
+
     balancesMap.get(expense.payerId).paidMinor += resolved.baseAmountMinor;
     totalBaseMinor += resolved.baseAmountMinor;
 
-    const allocations = splitExpense(resolved.baseAmountMinor, expense.participantIds, expense.payerId, {
-      splitMode: expense.splitMode || 'equal',
-      weights: expense.weights,
-      exactSharesMinor: expense.exactSharesMinor,
-    });
-
     for (const allocation of allocations) {
-      if (!balancesMap.has(allocation.personId)) {
-        throw new Error(`Expense participant is unknown: ${allocation.personId}`);
-      }
       balancesMap.get(allocation.personId).originalShareMinor += allocation.shareMinor;
     }
 
@@ -351,6 +391,7 @@ export function calculateBalances(model) {
   return {
     balances: people.map((person) => balancesMap.get(person.id)),
     resolvedExpenses,
+    flaggedExpenses,
     totalBaseMinor,
     baseCurrency,
   };
@@ -486,7 +527,7 @@ export function buildActivityReport(model, options = {}) {
   const namesMap = new Map(people.map((p) => [p.id, p.name]));
   const personMap = new Map(people.map((p) => [p.id, p]));
 
-  const calc = calculateBalances(model);
+  const calc = calculateBalances(model, { allowInvalidExpenses: true });
   const mode = settlementMode || model.activity?.settlementMode || 'coordinator';
 
   let coordinatorPersonId = model.activity?.coordinatorPersonId || '';
@@ -559,6 +600,12 @@ export function buildActivityReport(model, options = {}) {
 
   const totalNetMinor = balanceRows.reduce((sum, row) => sum + row.netMinor, 0);
 
+  const flaggedExpenses = (calc.flaggedExpenses || []).map((e) => ({
+    ...e,
+    payerName: namesMap.get(e.payerId) || e.payerId,
+    participantNames: (e.participantIds || []).map((id) => namesMap.get(id) || id),
+  }));
+
   return {
     summary: {
       activityId: model.activity?.id || '',
@@ -578,6 +625,7 @@ export function buildActivityReport(model, options = {}) {
     expenseDates,
     expenseRows: filteredExpenses,
     allExpenseRows: calc.resolvedExpenses,
+    flaggedExpenses,
     balanceRows,
     transferRows,
     settlement,

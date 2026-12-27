@@ -2987,6 +2987,206 @@
   color: var(--navy-900);
 }
 
+.flagged-expenses-card {
+  margin-bottom: 16px;
+  border: 1.5px solid #e6b85c;
+  background: #fffaf0;
+}
+
+.flagged-expenses-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #8a4b00;
+  font-weight: 700;
+  font-size: 13.5px;
+  margin-bottom: 6px;
+}
+
+.flagged-expenses-desc {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: #7c4300;
+  line-height: 1.45;
+}
+
+.flagged-expense-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.flagged-expense-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  border: 1px solid #f0cf86;
+}
+
+.flagged-expense-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.flagged-expense-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--navy-900);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.flagged-expense-meta {
+  font-size: 12px;
+  color: var(--ink-600);
+}
+
+.flagged-expense-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.participant-weight-item.is-zero-share {
+  opacity: 0.78;
+  border-style: dashed;
+}
+
+.audit-item.is-financial-change {
+  background: #f0f7ff;
+  border-left: 3px solid #2b6cb0;
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+
+.audit-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.audit-diff-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.audit-diff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(23, 50, 77, 0.08);
+  color: var(--navy-900);
+  word-break: break-all;
+}
+
+.backup-mode-tabs {
+  margin-bottom: 4px;
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-wrap .input {
+  padding-right: 40px;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--ink-600);
+  cursor: pointer;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+}
+
+.password-toggle-btn:hover {
+  color: var(--navy-900);
+  background: var(--ice-50);
+}
+
+.rotate-key-box {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: #fef2f2;
+  border: 1px solid #f0baba;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rotate-key-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #961e1e;
+}
+
+.rotate-key-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #7a2121;
+}
+
+.revoked-banner {
+  margin-bottom: 16px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background: #fef2f2;
+  border: 2px solid #dc2626;
+  color: #7f1d1d;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.revoked-banner-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #991b1b;
+}
+
+.revoked-banner-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.demo-payment-blocked {
+  margin-top: 8px;
+}
+
+
 
 
 

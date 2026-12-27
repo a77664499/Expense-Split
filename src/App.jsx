@@ -3,6 +3,8 @@ import { detectInitialLang, saveLang, t } from './i18n/translations.js';
 import { getLocalIsoDate } from './core/utils.js';
 import { buildRoomHash, generateRoomCredentials, parseRoomHash } from './sync/crypto.js';
 import {
+  cloneModelIntoNewDoc,
+  deleteLocalRoomDatabase,
   getRememberedIdentity,
   importModelIntoDoc,
   initializeActivityMeta,
@@ -34,6 +36,7 @@ export default function App() {
   });
   const [identityId, setIdentityId] = useState('');
   const [roomReady, setRoomReady] = useState(false);
+  const [rotatedRoomId, setRotatedRoomId] = useState('');
   const managerRef = useRef(null);
   const pendingSeedRef = useRef(null);
 
@@ -78,7 +81,7 @@ export default function App() {
       snapshotParam,
       onStateChange: (nextModel) => {
         setRoomModel(nextModel);
-        if (nextModel.activity?.name) {
+        if (nextModel.activity?.name && !nextModel.activity?.revokedAt) {
           upsertActivityIndex({
             roomId,
             secretKey,
@@ -133,10 +136,14 @@ export default function App() {
     };
   }, [activeRoom?.roomId, activeRoom?.secretKey]);
 
-  const enterRoom = (roomId, secretKey, seedSpec = null, snapshotParam = '') => {
+  const enterRoom = (roomId, secretKey, seedSpec = null, snapshotParam = '', replaceHistory = false) => {
     pendingSeedRef.current = seedSpec ? { roomId, ...seedSpec } : null;
     const hash = buildRoomHash(roomId, secretKey);
-    window.history.pushState(null, '', hash);
+    if (replaceHistory) {
+      window.history.replaceState(null, '', hash);
+    } else {
+      window.history.pushState(null, '', hash);
+    }
     setActiveRoom({ roomId, secretKey, snapshotParam: snapshotParam || '' });
   };
 
@@ -200,6 +207,44 @@ export default function App() {
     });
   };
 
+  const handleRotateRoomKey = async (actorName = '') => {
+    if (!activeRoom || !roomModel || !managerRef.current) return;
+    const oldRoomId = activeRoom.roomId;
+    const snapshotModel = roomModel;
+    const oldIdentityId = identityId;
+    const { roomId: newRoomId, secretKey: newSecretKey } = generateRoomCredentials();
+
+    await managerRef.current.revokeAndCleanupOldRoom(actorName);
+    removeFromActivityIndex(oldRoomId);
+    deleteLocalRoomDatabase(oldRoomId);
+
+    if (oldIdentityId) {
+      setRememberedIdentity(newRoomId, oldIdentityId);
+    }
+    upsertActivityIndex({
+      roomId: newRoomId,
+      secretKey: newSecretKey,
+      name: snapshotModel.activity.name,
+      date: snapshotModel.activity.date,
+      baseCurrency: snapshotModel.activity.baseCurrency,
+      peopleCount: snapshotModel.people.length,
+      expenseCount: snapshotModel.expenses.length,
+    });
+    setSavedActivities(loadActivityIndex());
+    setRotatedRoomId(newRoomId);
+    enterRoom(
+      newRoomId,
+      newSecretKey,
+      {
+        run: (doc) => {
+          cloneModelIntoNewDoc(doc, snapshotModel, newRoomId, actorName);
+        },
+      },
+      '',
+      true,
+    );
+  };
+
   const handleOpenActivity = (item) => {
     enterRoom(item.roomId, item.secretKey);
   };
@@ -211,6 +256,7 @@ export default function App() {
 
   const handleBackToLobby = () => {
     window.history.pushState(null, '', window.location.pathname + window.location.search);
+    setRotatedRoomId('');
     setActiveRoom(null);
   };
 
@@ -247,6 +293,9 @@ export default function App() {
       syncStatus={syncStatus}
       identityId={identityId}
       roomReady={roomReady}
+      autoOpenShare={rotatedRoomId === activeRoom.roomId}
+      onClearAutoOpenShare={() => setRotatedRoomId('')}
+      onRotateRoomKey={handleRotateRoomKey}
       onSelectIdentity={handleSelectIdentity}
       onSyncNow={() => managerRef.current?.syncNow()}
       onBackToLobby={handleBackToLobby}

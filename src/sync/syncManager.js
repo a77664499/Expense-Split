@@ -7,6 +7,7 @@ import {
   applySnapshotFromHashParam,
   getOrCreateDeviceId,
   loadRoomSyncMeta,
+  markRoomRevoked,
   readModelFromDoc,
   saveRoomSyncMeta,
   updateActivityIndexSyncState,
@@ -38,6 +39,7 @@ export class RoomSyncManager {
     this.retryCounts = new Map();
     this.retryTimers = new Map();
     this.seenEventIds = new Set();
+    this.seenDTags = new Set();
     this.publishedEventIds = new Set();
     this.publishTimer = null;
     this.hasPublishedInitial = false;
@@ -352,6 +354,7 @@ export class RoomSyncManager {
       if (!dTag.startsWith(`${this.crypto.roomTag}:`)) return;
 
       this.seenEventIds.add(ev.id);
+      this.seenDTags.add(dTag);
 
       try {
         if (!verifyEvent(ev)) return;
@@ -385,12 +388,14 @@ export class RoomSyncManager {
       const rawUpdate = Y.encodeStateAsUpdate(this.doc);
       const compressed = deflateSync(rawUpdate, { level: 6 });
       const encryptedContent = await encryptBytes(this.crypto.aesKey, compressed);
+      const ownDTag = `${this.crypto.roomTag}:${this.deviceId}`;
+      this.seenDTags.add(ownDTag);
 
       const unsignedEvent = {
         kind: 30078,
         created_at: Math.floor(Date.now() / 1000),
         tags: [
-          ['d', `${this.crypto.roomTag}:${this.deviceId}`],
+          ['d', ownDTag],
           ['t', this.crypto.roomTag],
         ],
         content: encryptedContent,
@@ -418,6 +423,82 @@ export class RoomSyncManager {
       this._refreshConnectionCount();
       return false;
     }
+  }
+
+  async revokeAndCleanupOldRoom(actor = '') {
+    const now = new Date().toISOString();
+    const activityName = String(this.doc.getMap('meta').get('name') || '');
+    markRoomRevoked(this.doc, actor);
+
+    if (this.crypto) {
+      const openSockets = [...this.sockets.values()].filter((ws) => ws.readyState === WebSocket.OPEN);
+      if (openSockets.length > 0) {
+        try {
+          const tombDoc = new Y.Doc();
+          const tMeta = tombDoc.getMap('meta');
+          tMeta.set('id', this.roomId);
+          tMeta.set('name', activityName);
+          tMeta.set('revokedAt', now);
+          tMeta.set('revokedBy', actor || '');
+          const rawUpdate = Y.encodeStateAsUpdate(tombDoc);
+          tombDoc.destroy();
+          const compressed = deflateSync(rawUpdate, { level: 6 });
+          const encryptedTombstone = await encryptBytes(this.crypto.aesKey, compressed);
+
+          const eventIdsToDelete = [...this.seenEventIds].slice(-50);
+          if (eventIdsToDelete.length > 0) {
+            const deleteEvent = finalizeEvent(
+              {
+                kind: 5,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: eventIdsToDelete.map((id) => ['e', id]),
+                content: 'room key rotated',
+              },
+              this.crypto.nostrSecretKey,
+            );
+            const delPayload = JSON.stringify(['EVENT', deleteEvent]);
+            for (const ws of openSockets) {
+              try {
+                ws.send(delPayload);
+              } catch {
+                // ignore
+              }
+            }
+          }
+
+          const dTags = new Set([...this.seenDTags, `${this.crypto.roomTag}:${this.deviceId}`]);
+          const createdAt = Math.floor(Date.now() / 1000) + 1;
+          for (const dTag of dTags) {
+            const tombstoneEvent = finalizeEvent(
+              {
+                kind: 30078,
+                created_at: createdAt,
+                tags: [
+                  ['d', dTag],
+                  ['t', this.crypto.roomTag],
+                ],
+                content: encryptedTombstone,
+              },
+              this.crypto.nostrSecretKey,
+            );
+            const tombPayload = JSON.stringify(['EVENT', tombstoneEvent]);
+            for (const ws of openSockets) {
+              try {
+                ws.send(tombPayload);
+              } catch {
+                // ignore
+              }
+            }
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        } catch {
+          // Best-effort cleanup on relays
+        }
+      }
+    }
+
+    return { ok: true, revokedAt: now };
   }
 
   async syncNow() {

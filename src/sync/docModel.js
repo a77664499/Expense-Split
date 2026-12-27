@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { deflateSync, inflateSync } from 'fflate';
 import { getDefaultRatesForBase } from '../core/currencies.js';
-import { getLocalIsoDate, normalizeSafeHttpUrl } from '../core/utils.js';
+import { getLocalIsoDate, maskPaymentValue, normalizeSafeHttpUrl } from '../core/utils.js';
 import { bytesToBase64Url, base64UrlToBytes } from './crypto.js';
 
 const INDEX_KEY = 'splitledger_index_v1';
@@ -270,6 +270,8 @@ export function readModelFromDoc(doc) {
       coordinatorPersonId: String(meta.get('coordinatorPersonId') || ''),
       settlementMode: meta.get('settlementMode') === 'direct' ? 'direct' : 'coordinator',
       isDemo: Boolean(meta.get('isDemo')),
+      revokedAt: String(meta.get('revokedAt') || ''),
+      revokedBy: String(meta.get('revokedBy') || ''),
       createdAt: String(meta.get('createdAt') || ''),
       updatedAt: String(meta.get('updatedAt') || ''),
     },
@@ -284,16 +286,18 @@ export function readModelFromDoc(doc) {
   };
 }
 
-function pushAudit(auditLog, actor, action, detail) {
-  auditLog.push([
-    {
-      id: makeId('aud'),
-      ts: new Date().toISOString(),
-      actor: actor || '',
-      action,
-      detail,
-    },
-  ]);
+function pushAudit(auditLog, actor, action, detail, changes = null) {
+  const entry = {
+    id: makeId('aud'),
+    ts: new Date().toISOString(),
+    actor: actor || '',
+    action,
+    detail,
+  };
+  if (Array.isArray(changes) && changes.length > 0) {
+    entry.changes = changes;
+  }
+  auditLog.push([entry]);
   if (auditLog.length > MAX_AUDIT_ENTRIES + 20) {
     auditLog.delete(0, auditLog.length - MAX_AUDIT_ENTRIES);
   }
@@ -334,14 +338,23 @@ export function addOrUpdatePerson(doc, person, actor = '') {
     const safePayme = rawPayme ? normalizeSafeHttpUrl(rawPayme) : '';
     const nextOrder = existing?.order ?? person.order ?? people.size + 1;
     const nextFpsId = String(person.fpsId ?? existing?.fpsId ?? '').trim();
-    const paymentChangedFields = [];
-    if (existing && (existing.fpsId || '') !== nextFpsId) {
-      paymentChangedFields.push('FPS');
+    const oldFps = existing?.fpsId || '';
+    const oldPayme = existing?.paymeUrl || '';
+    const paymentChanges = [];
+    const paymentDetailParts = [];
+    if (existing ? oldFps !== nextFpsId : Boolean(nextFpsId)) {
+      const fromFps = oldFps ? maskPaymentValue(oldFps, 'fps') : '—';
+      const toFps = nextFpsId ? maskPaymentValue(nextFpsId, 'fps') : '—';
+      paymentChanges.push({ field: 'FPS', from: fromFps, to: toFps });
+      paymentDetailParts.push(`FPS: ${fromFps} → ${toFps}`);
     }
-    if (existing && (existing.paymeUrl || '') !== safePayme) {
-      paymentChangedFields.push('PayMe');
+    if (existing ? oldPayme !== safePayme : Boolean(safePayme)) {
+      const fromPayme = oldPayme ? maskPaymentValue(oldPayme, 'payme') : '—';
+      const toPayme = safePayme ? maskPaymentValue(safePayme, 'payme') : '—';
+      paymentChanges.push({ field: 'PayMe', from: fromPayme, to: toPayme });
+      paymentDetailParts.push(`PayMe: ${fromPayme} → ${toPayme}`);
     }
-    const isNewWithPayment = !existing && Boolean(nextFpsId || safePayme);
+    const paymentChanged = paymentChanges.length > 0;
     const record = {
       id,
       name: cleanName,
@@ -349,23 +362,22 @@ export function addOrUpdatePerson(doc, person, actor = '') {
       fpsId: nextFpsId,
       paymeUrl: safePayme,
       isChild: person.isChild !== undefined ? Boolean(person.isChild) : Boolean(existing?.isChild),
-      paymentUpdatedAt:
-        paymentChangedFields.length > 0 || isNewWithPayment
-          ? now
-          : existing?.paymentUpdatedAt || '',
-      paymentUpdatedBy:
-        paymentChangedFields.length > 0 || isNewWithPayment
-          ? actor || ''
-          : existing?.paymentUpdatedBy || '',
+      paymentUpdatedAt: paymentChanged ? now : existing?.paymentUpdatedAt || '',
+      paymentUpdatedBy: paymentChanged ? actor || '' : existing?.paymentUpdatedBy || '',
       createdAt: existing?.createdAt || now,
     };
     people.set(id, record);
     meta.set('updatedAt', now);
     if (!existing) {
       pushAudit(auditLog, actor, 'ADD_PERSON', record.name);
-      if (isNewWithPayment) {
-        const addedFields = [nextFpsId ? 'FPS' : '', safePayme ? 'PayMe' : ''].filter(Boolean);
-        pushAudit(auditLog, actor, 'UPDATE_PAYMENT_INFO', `${record.name} (${addedFields.join(' / ')})`);
+      if (paymentChanged) {
+        pushAudit(
+          auditLog,
+          actor,
+          'UPDATE_PAYMENT_INFO',
+          `${record.name} · ${paymentDetailParts.join(' / ')}`,
+          paymentChanges,
+        );
       }
     } else {
       if (existing.name !== record.name) {
@@ -389,8 +401,14 @@ export function addOrUpdatePerson(doc, person, actor = '') {
         }
         pushAudit(auditLog, actor, 'RENAME_PERSON', `${oldName} → ${newName}`);
       }
-      if (paymentChangedFields.length > 0) {
-        pushAudit(auditLog, actor, 'UPDATE_PAYMENT_INFO', `${record.name} (${paymentChangedFields.join(' / ')})`);
+      if (paymentChanged) {
+        pushAudit(
+          auditLog,
+          actor,
+          'UPDATE_PAYMENT_INFO',
+          `${record.name} · ${paymentDetailParts.join(' / ')}`,
+          paymentChanges,
+        );
       }
     }
   });
@@ -425,6 +443,18 @@ export function removePerson(doc, personId, actor = '') {
 }
 
 export function addOrUpdateExpense(doc, expense, actor = '') {
+  const origMinor = Number(expense.originalAmountMinor);
+  if (!Number.isSafeInteger(origMinor) || origMinor <= 0) {
+    throw new Error('Expense amount must be a positive integer in minor units.');
+  }
+  const hasSettled =
+    expense.settledBaseMinor !== null &&
+    expense.settledBaseMinor !== undefined &&
+    expense.settledBaseMinor !== '';
+  const settledMinor = hasSettled ? Number(expense.settledBaseMinor) : null;
+  if (hasSettled && (!Number.isSafeInteger(settledMinor) || settledMinor <= 0)) {
+    throw new Error('Settled base amount must be a positive integer in minor units.');
+  }
   const now = new Date().toISOString();
   const id = expense.id || makeId('exp');
   mutateDoc(doc, ({ meta, expenses, auditLog }) => {
@@ -435,10 +465,10 @@ export function addOrUpdateExpense(doc, expense, actor = '') {
       description: String(expense.description || '').trim(),
       remark: String(expense.remark || '').trim(),
       originalCurrency: String(expense.originalCurrency || meta.get('baseCurrency') || 'HKD').toUpperCase(),
-      originalAmountMinor: Number(expense.originalAmountMinor),
+      originalAmountMinor: origMinor,
       serviceChargeBps: Number(expense.serviceChargeBps || 0),
       fxRateOverride: expense.fxRateOverride ? Number(expense.fxRateOverride) : null,
-      settledBaseMinor: expense.settledBaseMinor ? Number(expense.settledBaseMinor) : null,
+      settledBaseMinor: settledMinor,
       payerId: String(expense.payerId),
       participantIds: [...new Set(expense.participantIds || [])],
       splitMode: expense.splitMode || 'equal',
@@ -739,38 +769,164 @@ export function setFxRate(doc, currencyCode, rate, actor = '') {
   const num = Number(rate);
   if (!code || !Number.isFinite(num) || num <= 0) return;
   mutateDoc(doc, ({ meta, fxRates, auditLog }) => {
+    const base = String(meta.get('baseCurrency') || 'HKD').toUpperCase();
+    const defaults = getDefaultRatesForBase(base);
+    const prevVal = fxRates.has(code) ? Number(fxRates.get(code)) : Number(defaults[code]);
+    if (Number.isFinite(prevVal) && Math.abs(prevVal - num) <= 1e-12) return;
+    const fromStr = Number.isFinite(prevVal) ? String(prevVal) : '—';
     fxRates.set(code, num);
     meta.set('updatedAt', new Date().toISOString());
-    pushAudit(auditLog, actor, 'UPDATE_FX', `${code} = ${num}`);
+    pushAudit(auditLog, actor, 'UPDATE_FX', `${code}: ${fromStr} → ${num}`, [
+      { field: code, from: fromStr, to: String(num) },
+    ]);
   });
 }
 
 export function setMultipleFxRates(doc, ratesMap, actor = '') {
   mutateDoc(doc, ({ meta, fxRates, auditLog }) => {
     const base = String(meta.get('baseCurrency') || 'HKD').toUpperCase();
+    const defaults = getDefaultRatesForBase(base);
+    const changes = [];
     for (const [code, rate] of Object.entries(ratesMap || {})) {
       const upper = code.toUpperCase();
       if (upper === base) {
         fxRates.set(upper, 1);
-      } else if (Number.isFinite(Number(rate)) && Number(rate) > 0) {
-        fxRates.set(upper, Number(rate));
+      } else {
+        const nextVal = Number(rate);
+        if (Number.isFinite(nextVal) && nextVal > 0) {
+          const prevVal = fxRates.has(upper) ? Number(fxRates.get(upper)) : Number(defaults[upper]);
+          if (!Number.isFinite(prevVal) || Math.abs(prevVal - nextVal) > 1e-12) {
+            const fromStr = Number.isFinite(prevVal) ? String(prevVal) : '—';
+            changes.push({ field: upper, from: fromStr, to: String(nextVal) });
+          }
+          fxRates.set(upper, nextVal);
+        }
       }
     }
     meta.set('updatedAt', new Date().toISOString());
-    pushAudit(auditLog, actor, 'BATCH_FX_UPDATE', base);
+    let detail = base;
+    if (changes.length > 0) {
+      const shown = changes.slice(0, 4).map((c) => `${c.field}: ${c.from} → ${c.to}`).join(', ');
+      const extra = changes.length > 4 ? ` (+${changes.length - 4})` : '';
+      detail = `${shown}${extra}`;
+    }
+    pushAudit(auditLog, actor, 'BATCH_FX_UPDATE', detail, changes);
   });
 }
 
 export function toggleTransferSettled(doc, key, nextPaid, actor = '', detail = '') {
   mutateDoc(doc, ({ meta, settledTransfers, auditLog }) => {
+    const prevPaid = Boolean(settledTransfers.get(key)?.paid);
+    const nextBool = Boolean(nextPaid);
+    const now = new Date().toISOString();
     settledTransfers.set(key, {
-      paid: Boolean(nextPaid),
-      updatedAt: new Date().toISOString(),
+      paid: nextBool,
+      updatedAt: now,
       updatedBy: actor || '',
     });
-    meta.set('updatedAt', new Date().toISOString());
-    pushAudit(auditLog, actor, nextPaid ? 'MARK_SETTLED' : 'UNMARK_SETTLED', detail || key);
+    meta.set('updatedAt', now);
+    const fromLabel = prevPaid ? 'Paid' : 'Unpaid';
+    const toLabel = nextBool ? 'Paid' : 'Unpaid';
+    pushAudit(
+      auditLog,
+      actor,
+      nextBool ? 'MARK_SETTLED' : 'UNMARK_SETTLED',
+      `${detail || key} (${fromLabel} → ${toLabel})`,
+      [{ field: 'status', from: prevPaid ? 'paid' : 'unpaid', to: nextBool ? 'paid' : 'unpaid' }],
+    );
   });
+}
+
+export function markRoomRevoked(doc, actor = '') {
+  const now = new Date().toISOString();
+  mutateDoc(doc, ({ meta, auditLog }) => {
+    meta.set('revokedAt', now);
+    meta.set('revokedBy', actor || '');
+    meta.set('updatedAt', now);
+    pushAudit(auditLog, actor, 'ROTATE_ROOM_KEY', 'Revoked');
+  });
+  return now;
+}
+
+export function cloneModelIntoNewDoc(doc, model, newRoomId, actor = '') {
+  const now = new Date().toISOString();
+  const base = String(model.activity?.baseCurrency || 'HKD').toUpperCase();
+  const defaultRates = getDefaultRatesForBase(base);
+
+  mutateDoc(doc, ({ meta, people, expenses, proxies, groups, fxRates, settledTransfers, auditLog }) => {
+    meta.set('id', newRoomId);
+    meta.set('name', model.activity?.name || '');
+    meta.set('date', model.activity?.date || getLocalIsoDate());
+    meta.set('baseCurrency', base);
+    meta.set('coordinatorPersonId', model.activity?.coordinatorPersonId || '');
+    meta.set('settlementMode', model.activity?.settlementMode === 'direct' ? 'direct' : 'coordinator');
+    meta.set('isDemo', Boolean(model.activity?.isDemo));
+    meta.set('createdAt', model.activity?.createdAt || now);
+    meta.set('updatedAt', now);
+
+    const combinedRates = { ...defaultRates, ...(model.fxRates || {}) };
+    for (const [k, v] of Object.entries(combinedRates)) {
+      if (Number.isFinite(Number(v)) && Number(v) > 0) {
+        fxRates.set(k.toUpperCase(), Number(v));
+      }
+    }
+
+    for (const p of model.people || []) {
+      if (p && p.id) people.set(p.id, { ...p });
+    }
+    for (const e of model.expenses || []) {
+      if (e && e.id) {
+        expenses.set(e.id, {
+          ...e,
+          participantIds: Array.isArray(e.participantIds) ? [...e.participantIds] : [],
+          deletedAt: null,
+          deletedBy: '',
+        });
+      }
+    }
+    for (const e of model.deletedExpenses || []) {
+      if (e && e.id) {
+        expenses.set(e.id, {
+          ...e,
+          participantIds: Array.isArray(e.participantIds) ? [...e.participantIds] : [],
+          deletedAt: e.deletedAt || now,
+          deletedBy: e.deletedBy || '',
+        });
+      }
+    }
+    for (const r of model.proxyRules || []) {
+      if (r && r.coveredPersonId && r.proxyPayerId) {
+        proxies.set(r.coveredPersonId, { ...r });
+      }
+    }
+    for (const g of model.groups || []) {
+      if (g && g.id) {
+        groups.set(g.id, {
+          ...g,
+          memberIds: Array.isArray(g.memberIds) ? [...g.memberIds] : [],
+        });
+      }
+    }
+    for (const [k, v] of Object.entries(model.settledTransfers || {})) {
+      settledTransfers.set(k, { ...v });
+    }
+
+    const priorEntries = [...(model.auditLog || [])].reverse().slice(-(MAX_AUDIT_ENTRIES - 1));
+    if (priorEntries.length > 0) {
+      auditLog.push(priorEntries.map((entry) => ({ ...entry })));
+    }
+    pushAudit(auditLog, actor, 'ROTATE_ROOM_KEY', String(newRoomId || '').slice(0, 6));
+  });
+}
+
+export function deleteLocalRoomDatabase(roomId) {
+  try {
+    if (typeof indexedDB !== 'undefined' && roomId) {
+      indexedDB.deleteDatabase(`splitledger-room-${roomId}`);
+    }
+  } catch {
+    // ignore
+  }
 }
 
 export function importModelIntoDoc(doc, model, roomId) {
@@ -843,9 +999,15 @@ export function applySnapshotFromHashParam(doc, param) {
 export function seedDemoActivity(doc, roomId, lang = 'zh-HK') {
   const isZh = lang === 'zh-HK';
   const peopleData = [
-    { id: 'person_karina', name: 'Karina', order: 1, fpsId: '91234567', paymeUrl: 'https://payme.hsbc/karina-demo' },
+    {
+      id: 'person_karina',
+      name: 'Karina',
+      order: 1,
+      fpsId: 'DEMO-FPS-0000',
+      paymeUrl: 'https://example.com/demo-payme-not-real',
+    },
     { id: 'person_george', name: 'George', order: 2, fpsId: '', paymeUrl: '' },
-    { id: 'person_alice', name: 'Alice', order: 3, fpsId: '68881234', paymeUrl: '' },
+    { id: 'person_alice', name: 'Alice', order: 3, fpsId: 'demo-alice@example.invalid', paymeUrl: '' },
     { id: 'person_mandy', name: 'Mandy', order: 4, fpsId: '', paymeUrl: '' },
     { id: 'person_karan', name: 'Karan', order: 5, fpsId: '', paymeUrl: '' },
     { id: 'person_lisa', name: 'Lisa', order: 6, fpsId: '', paymeUrl: '' },

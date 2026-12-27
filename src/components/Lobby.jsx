@@ -22,10 +22,11 @@ import { t } from '../i18n/translations.js';
 import { CURRENCY_LIST, getCurrencyMeta } from '../core/currencies.js';
 import { parseActivityJson } from '../core/export.js';
 import { formatLocalDate, getLocalIsoDate } from '../core/utils.js';
-import { parseRoomLink } from '../sync/crypto.js';
+import { isEncryptedBackupJson, parseRoomLink } from '../sync/crypto.js';
 import { detectInAppBrowser, dismissBanner, isDismissedBanner } from '../sync/envCheck.js';
 import LangToggle from './LangToggle.jsx';
 import ConfirmWarningModal from './ConfirmWarningModal.jsx';
+import { UnlockBackupModal } from './BackupModal.jsx';
 
 const IN_APP_BANNER_KEY = 'splitledger_dismiss_inapp_v1';
 
@@ -60,6 +61,7 @@ export default function Lobby({
   const [joinLinkDraft, setJoinLinkDraft] = useState('');
   const [joinLinkError, setJoinLinkError] = useState('');
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [encryptedImportText, setEncryptedImportText] = useState('');
   const [inAppDismissed, setInAppDismissed] = useState(() => isDismissedBanner(IN_APP_BANNER_KEY));
   const fileInputRef = useRef(null);
   const joinLinkInputRef = useRef(null);
@@ -240,30 +242,15 @@ export default function Lobby({
       mergeBilling: g.mergeBilling,
     }));
 
-    setConfirmDialog({
-      tone: 'warning',
-      title: t(lang, 'confirmCreateActivityTitle'),
-      summaryLines: [
-        { label: t(lang, 'activityNameLabel'), value: cleanName },
-        { label: t(lang, 'activityDateLabel'), value: date },
-        { label: t(lang, 'baseCurrencyLabel'), value: baseCurrency },
-        { label: t(lang, 'colPerson'), value: String(initialMembersPayload.length) },
-      ],
-      warnings: [t(lang, 'warnLinkFullPower'), t(lang, 'warnUnverifiedIdentity')],
-      confirmLabel: t(lang, 'createAndOpen'),
-      onConfirm: () => {
-        setConfirmDialog(null);
-        setShowCreate(false);
-        resetCreateForm();
-        onCreateActivity({
-          name: cleanName,
-          date,
-          baseCurrency,
-          initialMembers: initialMembersPayload,
-          initialGroups: groupsToPass,
-          myName: cleanMyName,
-        });
-      },
+    setShowCreate(false);
+    resetCreateForm();
+    onCreateActivity({
+      name: cleanName,
+      date,
+      baseCurrency,
+      initialMembers: initialMembersPayload,
+      initialGroups: groupsToPass,
+      myName: cleanMyName,
     });
   };
 
@@ -273,6 +260,11 @@ export default function Lobby({
     if (!file) return;
     try {
       const text = await file.text();
+      if (isEncryptedBackupJson(text)) {
+        setImportError('');
+        setEncryptedImportText(text);
+        return;
+      }
       const parsed = parseActivityJson(text);
       setImportError('');
       setConfirmDialog({
@@ -827,7 +819,7 @@ export default function Lobby({
                 />
               </div>
 
-              <div className="security-notice-banner tone-warning">
+              <div className="security-notice-banner tone-warning" id="create-security-notice">
                 <ShieldAlert size={15} style={{ flexShrink: 0, marginTop: 2 }} />
                 <span>{t(lang, 'createSecurityNotice')}</span>
               </div>
@@ -850,6 +842,17 @@ export default function Lobby({
           </form>
         </div>
       )}
+
+      <UnlockBackupModal
+        open={Boolean(encryptedImportText)}
+        lang={lang}
+        encryptedText={encryptedImportText}
+        onUnlocked={(parsed) => {
+          setEncryptedImportText('');
+          onImportModel(parsed);
+        }}
+        onClose={() => setEncryptedImportText('')}
+      />
 
       <ConfirmWarningModal
         open={Boolean(confirmDialog)}

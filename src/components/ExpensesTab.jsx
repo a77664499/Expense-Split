@@ -1,7 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, ReceiptText, RotateCcw, StickyNote, Trash2, Users } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Plus,
+  ReceiptText,
+  RotateCcw,
+  StickyNote,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { formatMoney } from '../core/currencies.js';
+import { formatLocalDateTime } from '../core/utils.js';
 import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
 function formatWeight(w) {
@@ -21,7 +32,7 @@ function buildSplitTooltip(row, baseCurrency) {
     .join('\n');
 }
 
-function ParticipantsCell({ row, baseCurrency }) {
+function ParticipantsCell({ row, baseCurrency, lang }) {
   const mode = row.splitMode || 'equal';
   const details = row.allocationDetails || [];
   if (mode === 'weights' && details.length > 0) {
@@ -29,14 +40,17 @@ function ParticipantsCell({ row, baseCurrency }) {
       <div className="participant-chip-list">
         {details.map((a) => {
           const isCustom = a.weight !== null && a.weight !== 1;
+          const isZero = a.shareMinor === 0;
           return (
             <span
               key={a.personId}
-              className={`participant-weight-item ${isCustom ? 'is-custom' : ''}`}
+              className={`participant-weight-item ${isCustom ? 'is-custom' : ''} ${isZero ? 'is-zero-share' : ''}`}
               title={`${a.personName}: ${formatMoney(a.shareMinor, baseCurrency)}`}
             >
               <span>{a.personName}</span>
-              <span className="participant-weight-badge num">({formatWeight(a.weight)})</span>
+              <span className="participant-weight-badge num">
+                ({isZero ? t(lang, 'zeroShareTag') : formatWeight(a.weight)})
+              </span>
             </span>
           );
         })}
@@ -46,17 +60,20 @@ function ParticipantsCell({ row, baseCurrency }) {
   if (mode === 'exact' && details.length > 0) {
     return (
       <div className="participant-chip-list">
-        {details.map((a) => (
-          <span
-            key={a.personId}
-            className="participant-weight-item is-custom"
-          >
-            <span>{a.personName}</span>
-            <span className="participant-weight-badge num">
-              {formatMoney(a.shareMinor, baseCurrency, { showCode: false })}
+        {details.map((a) => {
+          const isZero = a.shareMinor === 0;
+          return (
+            <span
+              key={a.personId}
+              className={`participant-weight-item is-custom ${isZero ? 'is-zero-share' : ''}`}
+            >
+              <span>{a.personName}</span>
+              <span className="participant-weight-badge num">
+                {isZero ? t(lang, 'zeroShareTag') : formatMoney(a.shareMinor, baseCurrency, { showCode: false })}
+              </span>
             </span>
-          </span>
-        ))}
+          );
+        })}
       </div>
     );
   }
@@ -207,6 +224,8 @@ export default function ExpensesTab({
   onSelectDate,
   onAddExpense,
   onEditExpense,
+  onTrashExpense,
+  isRevoked = false,
   deletedExpenses = [],
   people = [],
   onRestoreExpense,
@@ -219,11 +238,68 @@ export default function ExpensesTab({
   const rows = [...report.expenseRows].sort(
     (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
   );
+  const flaggedRows = report.flaggedExpenses || [];
   const displayTotal = selectedDate ? report.summary.filteredTotalBaseMinor : report.summary.totalBaseMinor;
   const namesMap = useMemo(() => new Map((people || []).map((p) => [p.id, p.name])), [people]);
 
   return (
     <div className="animate-in">
+      {flaggedRows.length > 0 && (
+        <div className="surface-card flagged-expenses-card" id="flagged-zero-expenses-banner" role="alert">
+          <div className="surface-card-body">
+            <div className="flagged-expenses-header">
+              <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+              <span>{t(lang, 'flaggedExpensesTitle', { n: flaggedRows.length })}</span>
+            </div>
+            <p className="flagged-expenses-desc">{t(lang, 'flaggedExpensesDesc')}</p>
+            <div className="flagged-expense-list">
+              {flaggedRows.map((item) => {
+                const reasonLabel =
+                  item.flagReason === 'zero_amount'
+                    ? t(lang, 'flaggedZeroBadge')
+                    : item.flagReason === 'converted_zero'
+                      ? t(lang, 'flaggedConvertedZeroBadge')
+                      : t(lang, 'flaggedInvalidBadge');
+                return (
+                  <div key={item.id} className="flagged-expense-row" id={`flagged-expense-${item.id}`}>
+                    <div className="flagged-expense-info">
+                      <div className="flagged-expense-title">
+                        <span>{item.description || '—'}</span>
+                        <span className="badge badge-amber">{reasonLabel}</span>
+                      </div>
+                      <div className="flagged-expense-meta num">
+                        {item.date} · {item.originalCurrency || baseCurrency} {item.originalAmountMinor ?? 0} · {item.payerName}
+                      </div>
+                    </div>
+                    <div className="flagged-expense-actions">
+                      <button
+                        type="button"
+                        className="btn btn-soft btn-sm"
+                        disabled={isRevoked}
+                        onClick={() => onEditExpense && onEditExpense(item)}
+                      >
+                        {t(lang, 'flaggedFixBtn')}
+                      </button>
+                      {onTrashExpense && (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          disabled={isRevoked}
+                          onClick={() => onTrashExpense(item)}
+                        >
+                          <Trash2 size={13} />
+                          {t(lang, 'flaggedTrashBtn')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="summary-strip">
         <div>
           <div className="summary-stat-label">
@@ -244,6 +320,7 @@ export default function ExpensesTab({
           id="btn-add-expense-desktop"
           type="button"
           className="btn btn-primary btn-lg"
+          disabled={isRevoked}
           onClick={onAddExpense}
         >
           <Plus size={18} />
@@ -333,7 +410,7 @@ export default function ExpensesTab({
                         <span className="badge badge-ice">{row.payerName}</span>
                       </td>
                       <td style={{ maxWidth: 260, fontSize: 12.5, color: 'var(--ink-600)' }}>
-                        <ParticipantsCell row={row} baseCurrency={baseCurrency} />
+                        <ParticipantsCell row={row} baseCurrency={baseCurrency} lang={lang} />
                       </td>
                       <td className="align-right num" style={{ whiteSpace: 'nowrap', color: 'var(--ink-700)' }}>
                         <SplitDetailCell row={row} baseCurrency={baseCurrency} lang={lang} />
@@ -431,7 +508,7 @@ export default function ExpensesTab({
                 {deletedExpenses.map((item) => {
                   const payerName = namesMap.get(item.payerId) || item.payerId;
                   const deletedActor = item.deletedBy || t(lang, 'deletedUnknownActor');
-                  const deletedTime = String(item.deletedAt || '').slice(5, 16).replace('T', ' ');
+                  const deletedTime = formatLocalDateTime(item.deletedAt);
                   return (
                     <div key={item.id} className="trash-item" id={`trash-item-${item.id}`}>
                       <div className="trash-item-info">
@@ -454,25 +531,8 @@ export default function ExpensesTab({
                           id={`btn-restore-${item.id}`}
                           type="button"
                           className="btn btn-soft btn-sm"
-                          onClick={() =>
-                            setConfirmDialog({
-                              tone: 'warning',
-                              title: t(lang, 'confirmRestoreExpenseTitle'),
-                              summaryLines: [
-                                { label: t(lang, 'colExpense'), value: item.description },
-                                {
-                                  label: t(lang, 'colAmount'),
-                                  value: formatMoney(item.originalAmountMinor, item.originalCurrency),
-                                },
-                              ],
-                              warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-                              confirmLabel: t(lang, 'restoreBtn'),
-                              onConfirm: () => {
-                                setConfirmDialog(null);
-                                onRestoreExpense && onRestoreExpense(item);
-                              },
-                            })
-                          }
+                          disabled={isRevoked}
+                          onClick={() => onRestoreExpense && onRestoreExpense(item)}
                         >
                           <RotateCcw size={13} />
                           {t(lang, 'restoreBtn')}
@@ -481,6 +541,7 @@ export default function ExpensesTab({
                           id={`btn-purge-${item.id}`}
                           type="button"
                           className="btn btn-danger btn-sm"
+                          disabled={isRevoked}
                           onClick={() =>
                             setConfirmDialog({
                               tone: 'danger',
@@ -517,6 +578,7 @@ export default function ExpensesTab({
                   id="btn-empty-trash"
                   type="button"
                   className="btn btn-danger btn-sm"
+                  disabled={isRevoked}
                   onClick={() =>
                     setConfirmDialog({
                       tone: 'danger',
@@ -549,6 +611,7 @@ export default function ExpensesTab({
         id="btn-add-expense-mobile"
         type="button"
         className="mobile-fab"
+        disabled={isRevoked}
         onClick={onAddExpense}
       >
         <Plus size={19} />

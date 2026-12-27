@@ -12,7 +12,6 @@ import {
 import { resolveExpenseBaseMinor, splitExpense } from '../core/calculator.js';
 import { buildQuickSelectGroups, toggleGroupSelection } from '../core/groups.js';
 import { getLocalIsoDate } from '../core/utils.js';
-import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
 const DESC_PRESETS = {
   'zh-HK': ['早餐', '午餐', '晚餐', '的士錢', '飲品小食', '門票', '酒店', '超市'],
@@ -95,7 +94,6 @@ export default function ExpenseModal({
     return map;
   });
   const [error, setError] = useState('');
-  const [confirmDialog, setConfirmDialog] = useState(null);
 
   const selectedChildren = useMemo(
     () => people.filter((p) => participantIds.includes(p.id) && p.isChild),
@@ -300,9 +298,13 @@ export default function ExpenseModal({
         return;
       }
     }
-    const settledBaseMinor = settledBaseStr.trim() ? majorToMinor(settledBaseStr, baseCurrency) : null;
+    const hasSettledInput = settledBaseStr.trim() !== '';
+    const settledBaseMinor = hasSettledInput ? majorToMinor(settledBaseStr, baseCurrency) : null;
+    if (hasSettledInput && (!Number.isSafeInteger(settledBaseMinor) || settledBaseMinor <= 0)) {
+      setError(t(lang, 'errSettledAmount'));
+      return;
+    }
 
-    setError('');
     const payload = {
       id: editingExpense?.id,
       description: cleanDesc,
@@ -319,40 +321,20 @@ export default function ExpenseModal({
       weights,
       exactSharesMinor,
     };
-    const payerName = namesMap.get(payerId) || payerId;
-    const splitLabel =
-      splitMode === 'weights'
-        ? t(lang, 'splitWeights')
-        : splitMode === 'exact'
-          ? t(lang, 'splitExact')
-          : t(lang, 'splitEqual');
-    const summaryLines = [
-      { label: t(lang, 'colExpense'), value: cleanDesc },
-      { label: t(lang, 'colDate'), value: date },
-      { label: t(lang, 'colAmount'), value: formatMoney(preview ? preview.grossOriginalMinor : origMinor, currency) },
-    ];
-    if (preview && currency !== baseCurrency) {
-      summaryLines.push({
-        label: baseCurrency,
-        value: formatMoney(preview.baseAmountMinor, baseCurrency),
-      });
-    }
-    summaryLines.push(
-      { label: t(lang, 'colPaidBy'), value: payerName },
-      { label: t(lang, 'colParticipants'), value: `${participantIds.length} · ${splitLabel}` },
-    );
 
-    setConfirmDialog({
-      tone: 'warning',
-      title: t(lang, 'confirmSaveExpenseTitle'),
-      summaryLines,
-      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-      confirmLabel: t(lang, 'confirmSave'),
-      onConfirm: () => {
-        setConfirmDialog(null);
-        onSave(payload);
-      },
-    });
+    try {
+      const checked = resolveExpenseBaseMinor(payload, baseCurrency, model.fxRates);
+      if (!Number.isSafeInteger(checked.baseAmountMinor) || checked.baseAmountMinor <= 0) {
+        setError(t(lang, 'errConvertedZero'));
+        return;
+      }
+    } catch {
+      setError(t(lang, 'errConvertedZero'));
+      return;
+    }
+
+    setError('');
+    onSave(payload);
   };
 
   return (
@@ -946,27 +928,10 @@ export default function ExpenseModal({
           <div>
             {editingExpense && onDelete && (
               <button
+                id="btn-delete-expense"
                 type="button"
                 className="btn btn-danger btn-sm"
-                onClick={() =>
-                  setConfirmDialog({
-                    tone: 'danger',
-                    title: t(lang, 'confirmDeleteExpenseTitle'),
-                    summaryLines: [
-                      { label: t(lang, 'colExpense'), value: editingExpense.description },
-                      {
-                        label: t(lang, 'colAmount'),
-                        value: formatMoney(editingExpense.originalAmountMinor, editingExpense.originalCurrency),
-                      },
-                    ],
-                    warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-                    confirmLabel: t(lang, 'confirmDelete'),
-                    onConfirm: () => {
-                      setConfirmDialog(null);
-                      onDelete(editingExpense);
-                    },
-                  })
-                }
+                onClick={() => onDelete(editingExpense)}
               >
                 <Trash2 size={15} /> {t(lang, 'deleteExpense')}
               </button>
@@ -982,18 +947,6 @@ export default function ExpenseModal({
           </div>
         </div>
       </form>
-
-      <ConfirmWarningModal
-        open={Boolean(confirmDialog)}
-        lang={lang}
-        tone={confirmDialog?.tone || 'warning'}
-        title={confirmDialog?.title || ''}
-        summaryLines={confirmDialog?.summaryLines || []}
-        warnings={confirmDialog?.warnings || []}
-        confirmLabel={confirmDialog?.confirmLabel}
-        onConfirm={confirmDialog?.onConfirm}
-        onCancel={() => setConfirmDialog(null)}
-      />
     </div>
   );
 }

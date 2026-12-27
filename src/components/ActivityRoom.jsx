@@ -60,6 +60,9 @@ export default function ActivityRoom({
   syncStatus,
   identityId,
   roomReady = true,
+  autoOpenShare = false,
+  onClearAutoOpenShare,
+  onRotateRoomKey,
   onSelectIdentity,
   onSyncNow,
   onBackToLobby,
@@ -69,6 +72,7 @@ export default function ActivityRoom({
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [justRotatedBanner, setJustRotatedBanner] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [snapshotCopied, setSnapshotCopied] = useState(false);
   const [inAppDismissed, setInAppDismissed] = useState(() => isDismissedBanner(IN_APP_BANNER_KEY));
@@ -80,9 +84,26 @@ export default function ActivityRoom({
   const [metaNameDraft, setMetaNameDraft] = useState('');
   const [metaDateDraft, setMetaDateDraft] = useState('');
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
 
+  const isRevoked = Boolean(model.activity?.revokedAt);
   const inApp = useMemo(() => detectInAppBrowser(), []);
+
+  useEffect(() => {
+    if (autoOpenShare && roomReady && !isRevoked) {
+      setJustRotatedBanner(true);
+      setShareModalOpen(true);
+      onClearAutoOpenShare?.();
+    }
+  }, [autoOpenShare, roomReady, isRevoked, onClearAutoOpenShare]);
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    },
+    [],
+  );
 
   const identityPerson = useMemo(
     () => model.people.find((p) => p.id === identityId) || null,
@@ -91,7 +112,7 @@ export default function ActivityRoom({
   const actorName = identityPerson?.name || '';
 
   useEffect(() => {
-    if (!roomReady || !roomId) return;
+    if (!roomReady || !roomId || isRevoked) return;
     if (identityPerson) {
       autoPromptedRoomRef.current = roomId;
       return;
@@ -101,10 +122,10 @@ export default function ActivityRoom({
       setPendingAction(null);
       setWhoamiOpen(true);
     }
-  }, [roomReady, roomId, identityPerson, model.people.length]);
+  }, [roomReady, roomId, isRevoked, identityPerson, model.people.length]);
 
   const executePendingAction = (action) => {
-    if (!action) return;
+    if (!action || isRevoked) return;
     if (action.type === 'addExpense') {
       setEditingExpense(null);
       setExpenseModalOpen(true);
@@ -115,6 +136,7 @@ export default function ActivityRoom({
   };
 
   const runOrPromptIdentity = (action) => {
+    if (isRevoked) return;
     if (!identityPerson && model.people.length > 0) {
       setPendingAction(action);
       setWhoamiOpen(true);
@@ -170,18 +192,25 @@ export default function ActivityRoom({
   }, [model, activeSelectedDate]);
 
   const showToast = (text, undoExpense = null, durationMs = 6000) => {
-    if (toast?.timer) clearTimeout(toast.timer);
-    const timer = setTimeout(() => setToast(null), durationMs);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const timer = setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, durationMs);
+    toastTimerRef.current = timer;
     setToast({ text, undoExpense, timer });
   };
 
   const handleSaveExpense = (payload) => {
+    if (isRevoked) return;
     addOrUpdateExpense(doc, payload, actorName);
     setExpenseModalOpen(false);
     setEditingExpense(null);
+    showToast(t(lang, 'expenseSavedToast', { desc: payload.description }), null, 2500);
   };
 
   const handleDeleteExpense = (expense) => {
+    if (isRevoked) return;
     const trashed = removeExpense(doc, expense.id, actorName);
     setExpenseModalOpen(false);
     setEditingExpense(null);
@@ -317,6 +346,7 @@ export default function ActivityRoom({
   };
 
   const handleOpenMetaEdit = () => {
+    if (isRevoked) return;
     setMetaNameDraft(model.activity.name);
     setMetaDateDraft(model.activity.date);
     setMetaEditOpen(true);
@@ -324,23 +354,11 @@ export default function ActivityRoom({
 
   const handleSaveMeta = (e) => {
     e.preventDefault();
+    if (isRevoked) return;
     const clean = metaNameDraft.trim();
     if (!clean) return;
-    setConfirmDialog({
-      tone: 'warning',
-      title: t(lang, 'confirmSaveMetaTitle'),
-      summaryLines: [
-        { label: t(lang, 'activityNameLabel'), value: clean },
-        { label: t(lang, 'activityDateLabel'), value: metaDateDraft },
-      ],
-      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-      confirmLabel: t(lang, 'confirmSave'),
-      onConfirm: () => {
-        setConfirmDialog(null);
-        updateActivityMeta(doc, { name: clean, date: metaDateDraft }, actorName);
-        setMetaEditOpen(false);
-      },
-    });
+    updateActivityMeta(doc, { name: clean, date: metaDateDraft }, actorName);
+    setMetaEditOpen(false);
   };
 
   return (
@@ -362,9 +380,9 @@ export default function ActivityRoom({
               <div className="room-title-block">
                 <h1
                   className="room-title"
-                  style={{ cursor: 'pointer' }}
+                  style={{ cursor: isRevoked ? 'default' : 'pointer' }}
                   onClick={handleOpenMetaEdit}
-                  title={t(lang, 'editActivityMeta')}
+                  title={isRevoked ? '' : t(lang, 'editActivityMeta')}
                 >
                   {model.activity.name || t(lang, 'appName')}
                 </h1>
@@ -408,7 +426,11 @@ export default function ActivityRoom({
                 id="btn-open-share"
                 type="button"
                 className="share-header-btn"
-                onClick={() => setShareModalOpen(true)}
+                disabled={isRevoked}
+                onClick={() => {
+                  setJustRotatedBanner(false);
+                  setShareModalOpen(true);
+                }}
               >
                 <Share2 size={15} />
                 <span>{t(lang, 'shareBtn')}</span>
@@ -450,6 +472,30 @@ export default function ActivityRoom({
 
       <main className="room-main">
         <div className="container">
+          {isRevoked && (
+            <div className="revoked-banner" id="banner-room-revoked" role="alert">
+              <div className="revoked-banner-title">
+                <AlertTriangle size={20} style={{ flexShrink: 0 }} />
+                <span>{t(lang, 'roomRevokedBannerTitle')}</span>
+              </div>
+              <p className="revoked-banner-desc">
+                {t(lang, 'roomRevokedBannerDesc', {
+                  by: model.activity.revokedBy || t(lang, 'deletedUnknownActor'),
+                })}
+              </p>
+              <div>
+                <button
+                  id="btn-revoked-back-lobby"
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={onBackToLobby}
+                >
+                  {t(lang, 'roomRevokedBackBtn')}
+                </button>
+              </div>
+            </div>
+          )}
+
           {inApp.isInApp && !inAppDismissed && (
             <div className="warning-banner" id="room-inapp-banner">
               <div className="warning-banner-main">
@@ -564,6 +610,8 @@ export default function ActivityRoom({
                   onSelectDate={setSelectedDate}
                   onAddExpense={() => runOrPromptIdentity({ type: 'addExpense' })}
                   onEditExpense={(exp) => runOrPromptIdentity({ type: 'editExpense', expense: exp })}
+                  onTrashExpense={handleDeleteExpense}
+                  isRevoked={isRevoked}
                   deletedExpenses={model.deletedExpenses || []}
                   people={model.people}
                   onRestoreExpense={handleRestoreExpense}
@@ -580,6 +628,7 @@ export default function ActivityRoom({
                   report={report}
                   roomId={roomId}
                   secretKey={secretKey}
+                  isRevoked={isRevoked}
                   onChangeMode={(mode) => updateActivityMeta(doc, { settlementMode: mode }, actorName)}
                   onChangeCoordinator={(id) => updateActivityMeta(doc, { coordinatorPersonId: id }, actorName)}
                   onToggleTransferSettled={(key, paid, detail) =>
@@ -592,6 +641,7 @@ export default function ActivityRoom({
                 <PeopleFxTab
                   lang={lang}
                   model={model}
+                  isRevoked={isRevoked}
                   onAddPerson={(name) => addOrUpdatePerson(doc, { name }, actorName)}
                   onUpdatePerson={(person) => addOrUpdatePerson(doc, person, actorName)}
                   onRemovePerson={(personId) => removePerson(doc, personId, actorName)}
@@ -669,7 +719,16 @@ export default function ActivityRoom({
           secretKey={secretKey}
           doc={doc}
           activityName={model.activity.name}
-          onClose={() => setShareModalOpen(false)}
+          isRevoked={isRevoked}
+          justRotated={justRotatedBanner}
+          onRotateKey={onRotateRoomKey ? async () => {
+            setShareModalOpen(false);
+            await onRotateRoomKey(actorName);
+          } : undefined}
+          onClose={() => {
+            setShareModalOpen(false);
+            setJustRotatedBanner(false);
+          }}
         />
       )}
 

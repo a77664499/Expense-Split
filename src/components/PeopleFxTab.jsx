@@ -24,10 +24,10 @@ import {
 } from '../core/currencies.js';
 import { validateProxyRules } from '../core/calculator.js';
 import { buildQuickSelectGroups } from '../core/groups.js';
-import { normalizeSafeHttpUrl } from '../core/utils.js';
+import { formatLocalDateTime, normalizeSafeHttpUrl } from '../core/utils.js';
 import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
-function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, onMemberError, onRequestConfirm }) {
+function MemberRow({ person, people, lang, isRevoked = false, onUpdatePerson, onTryRemoveMember, onMemberError, onRequestConfirm }) {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(person.name || '');
 
@@ -76,17 +76,8 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
       setEditingName(false);
       return;
     }
-    onRequestConfirm({
-      tone: 'warning',
-      title: t(lang, 'confirmRenameMemberTitle'),
-      summaryLines: [{ label: t(lang, 'colPerson'), value: `${person.name} → ${clean}` }],
-      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-      confirmLabel: t(lang, 'confirmSave'),
-      onConfirm: () => {
-        onUpdatePerson({ ...person, name: clean });
-        setEditingName(false);
-      },
-    });
+    onUpdatePerson({ ...person, name: clean });
+    setEditingName(false);
   };
 
   const cancelRename = () => {
@@ -97,7 +88,7 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
 
   const handleFpsBlur = () => {
     setFpsFocused(false);
-    if (!fpsDirty) return;
+    if (!fpsDirty || isRevoked) return;
     const clean = fpsDraft.trim();
     setFpsDirty(false);
     const oldVal = person.fpsId || '';
@@ -133,7 +124,7 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
 
   const handlePaymeBlur = () => {
     setPaymeFocused(false);
-    if (!paymeDirty) return;
+    if (!paymeDirty || isRevoked) return;
     const trimmed = paymeDraft.trim();
     setPaymeDirty(false);
     const oldVal = person.paymeUrl || '';
@@ -256,6 +247,7 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
               id={`btn-rename-member-${person.id}`}
               type="button"
               className="btn btn-ghost btn-icon member-rename-btn"
+              disabled={isRevoked}
               onClick={() => {
                 setNameDraft(person.name || '');
                 onMemberError('');
@@ -273,25 +265,9 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
           type="button"
           className={`child-role-toggle ${person.isChild ? 'is-child' : ''}`}
           aria-pressed={Boolean(person.isChild)}
+          disabled={isRevoked}
           title={t(lang, 'toggleChildRoleTitle')}
-          onClick={() => {
-            const nextIsChild = !person.isChild;
-            onRequestConfirm({
-              tone: 'warning',
-              title: t(lang, 'confirmToggleChildTitle'),
-              summaryLines: [
-                {
-                  label: person.name,
-                  value: `${person.isChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')} → ${
-                    nextIsChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')
-                  }`,
-                },
-              ],
-              warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-              confirmLabel: t(lang, 'confirmSave'),
-              onConfirm: () => onUpdatePerson({ ...person, isChild: nextIsChild }),
-            });
-          }}
+          onClick={() => onUpdatePerson({ ...person, isChild: !person.isChild })}
         >
           {person.isChild && <Baby size={12} />}
           <span>{person.isChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')}</span>
@@ -300,6 +276,7 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
       <input
         id={`input-fps-${person.id}`}
         className="input input-sm"
+        disabled={isRevoked}
         value={fpsDraft}
         onFocus={() => setFpsFocused(true)}
         onChange={(e) => {
@@ -323,6 +300,7 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
       <input
         id={`input-payme-${person.id}`}
         className="input input-sm"
+        disabled={isRevoked}
         value={paymeDraft}
         onFocus={() => setPaymeFocused(true)}
         onChange={(e) => {
@@ -347,6 +325,7 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
       <button
         type="button"
         className="btn btn-ghost btn-icon"
+        disabled={isRevoked}
         onClick={() => onTryRemoveMember(person)}
         aria-label={`${t(lang, 'delete')} ${person.name}`}
         title={t(lang, 'delete')}
@@ -357,7 +336,7 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
   );
 }
 
-function FxRateInput({ code, rate, lang, onSetFxRate, onRequestConfirm }) {
+function FxRateInput({ code, rate, lang, isRevoked = false, onSetFxRate, onRequestConfirm }) {
   const [draft, setDraft] = useState(rate != null ? String(rate) : '');
   const [focused, setFocused] = useState(false);
   const [pending, setPending] = useState(false);
@@ -370,6 +349,7 @@ function FxRateInput({ code, rate, lang, onSetFxRate, onRequestConfirm }) {
 
   const commitRate = () => {
     setFocused(false);
+    if (isRevoked) return;
     const trimmed = draft.trim();
     const val = Number(trimmed);
     const oldStr = rate != null ? String(rate) : '';
@@ -405,6 +385,7 @@ function FxRateInput({ code, rate, lang, onSetFxRate, onRequestConfirm }) {
       inputMode="decimal"
       step="any"
       min="0"
+      disabled={isRevoked}
       className="input input-sm num"
       value={draft}
       onFocus={() => setFocused(true)}
@@ -426,6 +407,7 @@ function FxRateInput({ code, rate, lang, onSetFxRate, onRequestConfirm }) {
 export default function PeopleFxTab({
   lang,
   model,
+  isRevoked = false,
   onAddPerson,
   onUpdatePerson,
   onRemovePerson,
@@ -521,6 +503,7 @@ export default function PeopleFxTab({
 
   const handleAddMember = (e) => {
     e.preventDefault();
+    if (isRevoked) return;
     const clean = newName.trim();
     if (!clean) return;
     if (people.some((p) => p.name.trim().toLowerCase() === clean.toLowerCase())) {
@@ -528,17 +511,8 @@ export default function PeopleFxTab({
       return;
     }
     setMemberError('');
-    requestConfirm({
-      tone: 'warning',
-      title: t(lang, 'confirmAddMemberTitle'),
-      summaryLines: [{ label: t(lang, 'colPerson'), value: clean }],
-      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-      confirmLabel: t(lang, 'confirmSave'),
-      onConfirm: () => {
-        onAddPerson(clean);
-        setNewName('');
-      },
-    });
+    onAddPerson(clean);
+    setNewName('');
   };
 
   const handleTryRemoveMember = (person) => {
@@ -790,36 +764,25 @@ export default function PeopleFxTab({
   };
 
   const handleSaveCustomGroup = () => {
+    if (isRevoked) return;
     const cleanName = groupName.trim();
     if (!cleanName || groupMemberIds.length < 2) {
       setGroupError(t(lang, 'groupMinMembersErr'));
       return;
     }
-    const memberNames = groupMemberIds.map((id) => namesMap.get(id) || id);
-    requestConfirm({
-      tone: 'warning',
-      title: t(lang, 'confirmGroupChangeTitle'),
-      summaryLines: [
-        { label: t(lang, 'groupNameLabel'), value: cleanName },
-        { label: t(lang, 'colParticipants'), value: memberNames.join(', ') },
-      ],
-      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-      confirmLabel: t(lang, 'confirmSave'),
-      onConfirm: () => {
-        if (onSaveGroup) {
-          onSaveGroup({
-            id: editingGroupId || undefined,
-            name: cleanName,
-            memberIds: groupMemberIds,
-            linkedProxyPayerId: '',
-          });
-        }
-        resetGroupForm();
-      },
-    });
+    if (onSaveGroup) {
+      onSaveGroup({
+        id: editingGroupId || undefined,
+        name: cleanName,
+        memberIds: groupMemberIds,
+        linkedProxyPayerId: '',
+      });
+    }
+    resetGroupForm();
   };
 
   const handleEditCustomGroup = (grp) => {
+    if (isRevoked) return;
     setEditingGroupId(grp.id);
     setGroupName(grp.name);
     setGroupMemberIds([...grp.memberIds]);
@@ -828,22 +791,13 @@ export default function PeopleFxTab({
   };
 
   const handleDeleteCustomGroup = (grpId) => {
-    const target = customGroups.find((g) => g.id === grpId);
-    requestConfirm({
-      tone: 'danger',
-      title: t(lang, 'confirmGroupDeleteTitle'),
-      summaryLines: [{ label: t(lang, 'groupNameLabel'), value: target?.name || grpId }],
-      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
-      confirmLabel: t(lang, 'confirmDelete'),
-      onConfirm: () => {
-        if (onRemoveGroup) {
-          onRemoveGroup(grpId);
-        }
-        if (editingGroupId === grpId) {
-          resetGroupForm();
-        }
-      },
-    });
+    if (isRevoked) return;
+    if (onRemoveGroup) {
+      onRemoveGroup(grpId);
+    }
+    if (editingGroupId === grpId) {
+      resetGroupForm();
+    }
   };
 
   const performFetchLive = async () => {
@@ -913,11 +867,12 @@ export default function PeopleFxTab({
             <input
               id="input-new-member"
               className="input"
+              disabled={isRevoked}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder={t(lang, 'addMemberPlaceholder')}
             />
-            <button id="btn-add-member" type="submit" className="btn btn-primary">
+            <button id="btn-add-member" type="submit" className="btn btn-primary" disabled={isRevoked}>
               <Plus size={16} />
               {t(lang, 'addMemberBtn')}
             </button>
@@ -935,6 +890,7 @@ export default function PeopleFxTab({
                 person={person}
                 people={people}
                 lang={lang}
+                isRevoked={isRevoked}
                 onUpdatePerson={onUpdatePerson}
                 onTryRemoveMember={handleTryRemoveMember}
                 onMemberError={setMemberError}
@@ -1443,6 +1399,7 @@ export default function PeopleFxTab({
               <select
                 id="select-base-currency"
                 className="select input-sm"
+                disabled={isRevoked}
                 value={baseCurrency}
                 onChange={(e) => {
                   const nextBase = e.target.value;
@@ -1472,7 +1429,7 @@ export default function PeopleFxTab({
                 id="btn-fetch-live-fx"
                 type="button"
                 className="btn btn-soft btn-sm"
-                disabled={fetchingFx}
+                disabled={fetchingFx || isRevoked}
                 onClick={handleFetchLive}
               >
                 <RefreshCw size={14} />
@@ -1481,6 +1438,7 @@ export default function PeopleFxTab({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
+                disabled={isRevoked}
                 onClick={handleResetDefaults}
               >
                 <RotateCcw size={14} />
@@ -1519,6 +1477,7 @@ export default function PeopleFxTab({
                     code={code}
                     rate={model.fxRates?.[code]}
                     lang={lang}
+                    isRevoked={isRevoked}
                     onSetFxRate={onSetFxRate}
                     onRequestConfirm={requestConfirm}
                   />
@@ -1552,21 +1511,69 @@ export default function PeopleFxTab({
               </p>
             ) : (
               <div className="audit-list">
-                {model.auditLog.slice(0, 20).map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`audit-item ${entry.action === 'UPDATE_PAYMENT_INFO' ? 'is-sensitive' : ''}`}
-                  >
-                    <span>
-                      <strong>{entry.action}</strong>
-                      {entry.detail ? ` — ${entry.detail}` : ''}
-                      {entry.actor && entry.actor !== 'system' ? ` (${entry.actor})` : ''}
-                    </span>
-                    <span className="num" style={{ color: 'var(--ink-400)', flexShrink: 0 }}>
-                      {String(entry.ts || '').slice(5, 16).replace('T', ' ')}
-                    </span>
-                  </div>
-                ))}
+                {model.auditLog.slice(0, 20).map((entry) => {
+                  const isSensitive =
+                    entry.action === 'UPDATE_PAYMENT_INFO' || entry.action === 'ROTATE_ROOM_KEY';
+                  const isFinancial =
+                    entry.action === 'UPDATE_FX' ||
+                    entry.action === 'BATCH_FX_UPDATE' ||
+                    entry.action === 'CHANGE_BASE_CURRENCY' ||
+                    entry.action === 'MARK_SETTLED' ||
+                    entry.action === 'UNMARK_SETTLED';
+                  const actionLabelMap = {
+                    UPDATE_PAYMENT_INFO: t(lang, 'auditActionUpdatePayment'),
+                    ROTATE_ROOM_KEY: t(lang, 'auditActionRotateKey'),
+                    UPDATE_FX: t(lang, 'auditActionUpdateFx'),
+                    BATCH_FX_UPDATE: t(lang, 'auditActionBatchFx'),
+                    MARK_SETTLED: t(lang, 'auditActionMarkSettled'),
+                    UNMARK_SETTLED: t(lang, 'auditActionUnmarkSettled'),
+                  };
+                  const actionLabel = actionLabelMap[entry.action] || entry.action;
+                  const formatStatusVal = (val) => {
+                    if (val === 'paid') return t(lang, 'auditStatusPaid');
+                    if (val === 'unpaid') return t(lang, 'auditStatusUnpaid');
+                    return val;
+                  };
+                  const changes = Array.isArray(entry.changes) ? entry.changes : [];
+                  return (
+                    <div
+                      key={entry.id}
+                      className={`audit-item ${isSensitive ? 'is-sensitive' : isFinancial ? 'is-financial-change' : ''}`}
+                    >
+                      <div className="audit-item-main">
+                        <span>
+                          <strong>{actionLabel}</strong>
+                          {entry.action !== actionLabel && (
+                            <span style={{ fontSize: 11, color: 'var(--ink-400)', marginLeft: 5 }}>
+                              ({entry.action})
+                            </span>
+                          )}
+                          {entry.detail && changes.length === 0 ? ` — ${entry.detail}` : ''}
+                          {entry.detail && changes.length > 0 && entry.action === 'UPDATE_PAYMENT_INFO'
+                            ? ` — ${String(entry.detail).split(' · ')[0]}`
+                            : entry.detail && changes.length > 0 && (entry.action === 'MARK_SETTLED' || entry.action === 'UNMARK_SETTLED')
+                              ? ` — ${String(entry.detail).replace(/\s*\((?:Paid|Unpaid)\s*→\s*(?:Paid|Unpaid)\)$/, '')}`
+                              : ''}
+                          {entry.actor && entry.actor !== 'system' ? ` (${entry.actor})` : ''}
+                        </span>
+                        {changes.length > 0 && (
+                          <div className="audit-diff-pills">
+                            {changes.map((c, idx) => (
+                              <span key={`${entry.id}-c-${idx}`} className="audit-diff-pill num">
+                                {c.field === 'status'
+                                  ? `${formatStatusVal(c.from)} → ${formatStatusVal(c.to)}`
+                                  : `${c.field}: ${c.from} → ${c.to}`}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <span className="num" style={{ color: 'var(--ink-400)', flexShrink: 0 }}>
+                        {formatLocalDateTime(entry.ts)}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

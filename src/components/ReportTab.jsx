@@ -16,12 +16,12 @@ import { normalizeSafeHttpUrl } from '../core/utils.js';
 import {
   buildReportCsv,
   buildWhatsAppSummary,
-  exportActivityJson,
   triggerTextDownload,
 } from '../core/export.js';
 import { buildRoomHash } from '../sync/crypto.js';
 import { encodeSnapshotToHashParam, MAX_SNAPSHOT_PARAM_LEN } from '../sync/docModel.js';
 import ConfirmWarningModal from './ConfirmWarningModal.jsx';
+import { ExportBackupModal } from './BackupModal.jsx';
 
 export default function ReportTab({
   lang,
@@ -30,6 +30,7 @@ export default function ReportTab({
   report,
   roomId,
   secretKey,
+  isRevoked = false,
   onChangeMode,
   onChangeCoordinator,
   onToggleTransferSettled,
@@ -38,8 +39,11 @@ export default function ReportTab({
   const [includeSnapshotBackup, setIncludeSnapshotBackup] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [exportBackupOpen, setExportBackupOpen] = useState(false);
+  const [demoBlockedNotice, setDemoBlockedNotice] = useState(false);
   const baseCurrency = report.summary.baseCurrency;
   const mode = report.summary.settlementMode;
+  const isDemo = Boolean(model.activity?.isDemo);
 
   const snapshotMeta = useMemo(() => {
     const base = `${window.location.origin}${window.location.pathname}`;
@@ -137,12 +141,27 @@ export default function ReportTab({
         ? snapshotMeta.snapshotUrl
         : snapshotMeta.liveUrl
       : '';
+    const buildAndCopy = () => {
+      const text = buildWhatsAppSummary(report, model, {
+        lang,
+        shareUrl,
+        includePaymentInfo: includePayInfo,
+        isSnapshotBackup: useSnapshot,
+      });
+      copyText(text, 'wa');
+    };
+
+    if (!includePayInfo && !includeSnapshotBackup) {
+      buildAndCopy();
+      return;
+    }
+
     const warnings = [t(lang, 'warnUnverifiedIdentity')];
     if (includePayInfo) warnings.push(t(lang, 'warnVerifyPaymentDirect'));
     if (includeSnapshotBackup) warnings.push(t(lang, 'warnIncludeSnap1'));
 
     setConfirmDialog({
-      tone: includeSnapshotBackup ? 'danger' : includePayInfo ? 'warning' : 'warning',
+      tone: includeSnapshotBackup ? 'danger' : 'warning',
       title: t(lang, 'confirmCopyWaTitle'),
       summaryLines: [
         { label: t(lang, 'summaryActivity'), value: report.summary.name },
@@ -153,13 +172,7 @@ export default function ReportTab({
       confirmLabel: t(lang, 'confirmCopy'),
       onConfirm: () => {
         setConfirmDialog(null);
-        const text = buildWhatsAppSummary(report, model, {
-          lang,
-          shareUrl,
-          includePaymentInfo: includePayInfo,
-          isSnapshotBackup: useSnapshot,
-        });
-        copyText(text, 'wa');
+        buildAndCopy();
       },
     });
   };
@@ -184,26 +197,11 @@ export default function ReportTab({
   };
 
   const handleExportJson = () => {
-    setConfirmDialog({
-      tone: 'danger',
-      title: t(lang, 'confirmExportJsonTitle'),
-      summaryLines: [
-        { label: t(lang, 'summaryActivity'), value: report.summary.name },
-        { label: t(lang, 'summaryTotal'), value: formatMoney(report.summary.totalBaseMinor, baseCurrency) },
-      ],
-      warnings: [t(lang, 'warnExportJson'), t(lang, 'warnUnverifiedIdentity')],
-      confirmLabel: t(lang, 'confirmExport'),
-      onConfirm: () => {
-        setConfirmDialog(null);
-        const json = exportActivityJson(model);
-        const safeName = (model.activity.name || 'splitledger').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
-        triggerTextDownload(`${safeName}_backup.json`, json, 'application/json;charset=utf-8');
-      },
-    });
+    setExportBackupOpen(true);
   };
 
   const requestModeChange = (nextMode) => {
-    if (nextMode === mode) return;
+    if (isRevoked || nextMode === mode) return;
     setConfirmDialog({
       tone: 'warning',
       title: t(lang, 'confirmChangeModeTitle'),
@@ -225,7 +223,7 @@ export default function ReportTab({
   };
 
   const requestCoordinatorChange = (nextId) => {
-    if (!nextId || nextId === report.summary.coordinatorPersonId) return;
+    if (isRevoked || !nextId || nextId === report.summary.coordinatorPersonId) return;
     const nextName = model.people.find((p) => p.id === nextId)?.name || nextId;
     setConfirmDialog({
       tone: 'warning',
@@ -246,6 +244,10 @@ export default function ReportTab({
   };
 
   const requestCopyFps = (tr) => {
+    if (isDemo) {
+      setDemoBlockedNotice(true);
+      return;
+    }
     const editedBy = tr.toPaymentUpdatedBy || t(lang, 'deletedUnknownActor');
     const summaryLines = [
       { label: t(lang, 'colPerson'), value: tr.toName },
@@ -269,6 +271,10 @@ export default function ReportTab({
   };
 
   const requestOpenPayme = (tr, safePaymeUrl) => {
+    if (isDemo) {
+      setDemoBlockedNotice(true);
+      return;
+    }
     const editedBy = tr.toPaymentUpdatedBy || t(lang, 'deletedUnknownActor');
     const summaryLines = [
       { label: t(lang, 'colPerson'), value: tr.toName },
@@ -292,6 +298,7 @@ export default function ReportTab({
   };
 
   const requestTogglePaid = (tr) => {
+    if (isRevoked) return;
     const nextPaid = !tr.isSettled;
     const detail = `${tr.fromName} → ${tr.toName}: ${formatMoney(tr.amountMinor, baseCurrency)}`;
     setConfirmDialog({
@@ -327,6 +334,7 @@ export default function ReportTab({
                 id="btn-mode-coordinator"
                 type="button"
                 className={mode === 'coordinator' ? 'active' : ''}
+                disabled={isRevoked}
                 onClick={() => requestModeChange('coordinator')}
               >
                 {t(lang, 'modeCoordinator')}
@@ -335,6 +343,7 @@ export default function ReportTab({
                 id="btn-mode-direct"
                 type="button"
                 className={mode === 'direct' ? 'active' : ''}
+                disabled={isRevoked}
                 onClick={() => requestModeChange('direct')}
               >
                 {t(lang, 'modeDirect')}
@@ -354,6 +363,7 @@ export default function ReportTab({
                 <select
                   id="select-coordinator"
                   className="select"
+                  disabled={isRevoked}
                   value={report.summary.coordinatorPersonId}
                   onChange={(e) => requestCoordinatorChange(e.target.value)}
                 >
@@ -375,6 +385,7 @@ export default function ReportTab({
                     <button
                       type="button"
                       className="btn btn-soft btn-sm"
+                      disabled={isRevoked}
                       onClick={() => requestCoordinatorChange(report.summary.suggestedCoordinatorId)}
                     >
                       {t(lang, 'applySuggested')}
@@ -427,6 +438,12 @@ export default function ReportTab({
                 <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
                 <span>{t(lang, 'reportPaymentSecurityBanner')}</span>
               </div>
+              {demoBlockedNotice && (
+                <div className="security-notice-banner tone-warning demo-payment-blocked" id="demo-payment-blocked-notice" role="status">
+                  <ShieldAlert size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>{t(lang, 'demoPaymentBlocked')}</span>
+                </div>
+              )}
             </div>
             <div className="transfer-list">
               {report.transferRows.map((tr) => {
@@ -462,7 +479,7 @@ export default function ReportTab({
                             <Copy size={11} />
                             {copiedKey === `fps-${tr.key}`
                               ? t(lang, 'copied')
-                              : `${t(lang, 'copyFps')}: ${tr.toFpsId}`}
+                              : `${t(lang, 'copyFps')}: ${tr.toFpsId}${isDemo ? ` (${t(lang, 'demoFakeBadge')})` : ''}`}
                           </button>
                         )}
                         {safePaymeUrl && (
@@ -472,7 +489,10 @@ export default function ReportTab({
                             style={{ cursor: 'pointer' }}
                             onClick={() => requestOpenPayme(tr, safePaymeUrl)}
                           >
-                            <ExternalLink size={11} /> {t(lang, 'openPayMe')}
+                            <ExternalLink size={11} />
+                            {isDemo
+                              ? `${t(lang, 'openPayMe')} (${t(lang, 'demoFakeBadge')})`
+                              : t(lang, 'openPayMe')}
                           </button>
                         )}
                       </div>
@@ -492,6 +512,7 @@ export default function ReportTab({
                       <button
                         type="button"
                         className={`btn btn-sm ${tr.isSettled ? 'btn-mint' : 'btn-secondary'}`}
+                        disabled={isRevoked}
                         onClick={() => requestTogglePaid(tr)}
                       >
                         <Check size={14} />
@@ -655,6 +676,14 @@ export default function ReportTab({
           </div>
         </div>
       </div>
+
+      <ExportBackupModal
+        open={exportBackupOpen}
+        lang={lang}
+        model={model}
+        report={report}
+        onClose={() => setExportBackupOpen(false)}
+      />
 
       <ConfirmWarningModal
         open={Boolean(confirmDialog)}

@@ -41,3 +41,63 @@ export function normalizeSafeHttpUrl(raw) {
     return '';
   }
 }
+
+function maskToken(token) {
+  const s = String(token || '');
+  const len = s.length;
+  if (len <= 2) return '*'.repeat(len);
+  if (len <= 5) return `${s.slice(0, 1)}***${s.slice(-1)}`;
+  if (len <= 7) return `${s.slice(0, 2)}***${s.slice(-2)}`;
+  return `${s.slice(0, 2)}****${s.slice(-2)}`;
+}
+
+export function maskPaymentValue(raw, kind = 'fps') {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+
+  if (kind === 'payme') {
+    let parsed = null;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      const normalized = normalizeSafeHttpUrl(trimmed);
+      if (normalized) {
+        try {
+          parsed = new URL(normalized);
+        } catch {
+          parsed = null;
+        }
+      }
+    }
+    if (!parsed) return maskToken(trimmed);
+    const pathPart = parsed.pathname.replace(/^\/+|\/+$/g, '');
+    return pathPart ? `${parsed.hostname}/${maskToken(pathPart)}` : parsed.hostname;
+  }
+
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx !== -1) {
+    const local = trimmed.slice(0, atIdx);
+    const domain = trimmed.slice(atIdx + 1);
+    return `${maskToken(local)}@${domain}`;
+  }
+  return maskToken(trimmed);
+}
+
+export function formatLocalDateTime(iso) {
+  const raw = String(iso || '');
+  if (!raw) return '';
+  try {
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) {
+      return raw.slice(5, 16).replace('T', ' ');
+    }
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const hh = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${mm}-${dd} ${hh}:${min}`;
+  } catch {
+    return raw.slice(5, 16).replace('T', ' ');
+  }
+}
+

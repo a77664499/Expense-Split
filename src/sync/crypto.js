@@ -155,3 +155,129 @@ export function buildRoomHash(roomId, secretKey, snapshotParam = '') {
   }
   return `#${params.toString()}`;
 }
+
+export const ENCRYPTED_BACKUP_SCHEMA = 'splitledger-encrypted-backup-v1';
+export const BACKUP_PBKDF2_ITERATIONS = 250000;
+
+async function deriveBackupAesKey(password, saltBytes, iterations, usages) {
+  const encoded = new TextEncoder().encode(password);
+  const baseKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    encoded,
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+  return globalThis.crypto.subtle.deriveKey(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    usages,
+  );
+}
+
+export async function encryptJsonBackup(plainJsonStr, password, options = {}) {
+  if (typeof password !== 'string' || password.length < 8) {
+    throw new Error('Backup passphrase must be at least 8 characters.');
+  }
+  const iterations = Number(options.iterations) || BACKUP_PBKDF2_ITERATIONS;
+  const salt = new Uint8Array(16);
+  const iv = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(salt);
+  globalThis.crypto.getRandomValues(iv);
+
+  const aesKey = await deriveBackupAesKey(password, salt, iterations, ['encrypt']);
+  const plainBytes = new TextEncoder().encode(String(plainJsonStr ?? ''));
+  const cipherBuffer = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    aesKey,
+    plainBytes,
+  );
+  const cipherBytes = new Uint8Array(cipherBuffer);
+
+  return JSON.stringify(
+    {
+      schema: ENCRYPTED_BACKUP_SCHEMA,
+      kdf: 'PBKDF2-SHA256',
+      iterations,
+      cipher: 'AES-256-GCM',
+      salt: bytesToBase64Url(salt),
+      iv: bytesToBase64Url(iv),
+      ciphertext: bytesToBase64Url(cipherBytes),
+      exportedAt: new Date().toISOString(),
+    },
+    null,
+    2,
+  );
+}
+
+export function isEncryptedBackupJson(jsonStr) {
+  try {
+    const parsed = JSON.parse(jsonStr);
+    return Boolean(
+      parsed &&
+        typeof parsed === 'object' &&
+        parsed.schema === ENCRYPTED_BACKUP_SCHEMA &&
+        typeof parsed.ciphertext === 'string',
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function decryptJsonBackup(encryptedJsonStr, password) {
+  if (typeof password !== 'string' || !password) {
+    throw new Error('DECRYPT_FAILED');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(encryptedJsonStr);
+  } catch {
+    throw new Error('DECRYPT_FAILED');
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    parsed.schema !== ENCRYPTED_BACKUP_SCHEMA ||
+    parsed.kdf !== 'PBKDF2-SHA256' ||
+    parsed.cipher !== 'AES-256-GCM' ||
+    !Number.isFinite(Number(parsed.iterations)) ||
+    Number(parsed.iterations) < 10000 ||
+    Number(parsed.iterations) > 2000000 ||
+    typeof parsed.salt !== 'string' ||
+    !parsed.salt ||
+    typeof parsed.iv !== 'string' ||
+    !parsed.iv ||
+    typeof parsed.ciphertext !== 'string' ||
+    !parsed.ciphertext
+  ) {
+    throw new Error('DECRYPT_FAILED');
+  }
+
+  try {
+    const salt = base64UrlToBytes(parsed.salt);
+    const iv = base64UrlToBytes(parsed.iv);
+    const cipherBytes = base64UrlToBytes(parsed.ciphertext);
+    const aesKey = await deriveBackupAesKey(
+      password,
+      salt,
+      Number(parsed.iterations),
+      ['decrypt'],
+    );
+    const plainBuffer = await globalThis.crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv },
+      aesKey,
+      cipherBytes,
+    );
+    return new TextDecoder().decode(plainBuffer);
+  } catch {
+    throw new Error('DECRYPT_FAILED');
+  }
+}
+
