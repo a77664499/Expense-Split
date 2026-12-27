@@ -153,6 +153,11 @@ export default function SyncStatusModal({
               })}
             </div>
           </div>
+
+          <div className="app-version-caption num">
+            SplitLedger · build {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}
+            {typeof __APP_BUILD_TIME__ !== 'undefined' && __APP_BUILD_TIME__ ? ` · ${__APP_BUILD_TIME__}` : ''}
+          </div>
         </div>
 
         <div className="modal-footer" style={{ flexWrap: 'wrap' }}>

@@ -397,6 +397,9 @@ export default function Lobby({
               ))}
             </div>
           )}
+          <div className="app-version-footer num">
+            SplitLedger · build {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}
+          </div>
         </div>
       </main>
 
@@ -552,6 +555,9 @@ export default function Lobby({
                         className="input input-sm"
                         value={groupNameDraft}
                         onChange={(e) => setGroupNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') e.preventDefault();
+                        }}
                         placeholder={t(lang, 'createGroupNamePlaceholder')}
                       />
                     </div>
@@ -562,6 +568,12 @@ export default function Lobby({
                         className="input input-sm"
                         value={groupMembersDraft}
                         onChange={(e) => setGroupMembersDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCreateGroup();
+                          }
+                        }}
                         placeholder={t(lang, 'createGroupMembersPlaceholder')}
                       />
                     </div>
