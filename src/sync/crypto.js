@@ -115,6 +115,37 @@ export function parseRoomHash(hashString) {
   };
 }
 
+export function parseRoomLink(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+
+  if (!/\s/.test(raw)) {
+    const cleaned = raw.replace(/[.,;:!?]+$/, '');
+    const hashIdx = cleaned.indexOf('#');
+    if (hashIdx !== -1) {
+      const parsed = parseRoomHash(cleaned.slice(hashIdx));
+      if (parsed) return parsed;
+    }
+    const direct = parseRoomHash(cleaned);
+    if (direct) return direct;
+  }
+
+  const hashMatches = raw.match(/#[^\s"'<>）)】，。；！？]+/g) || [];
+  for (const match of hashMatches) {
+    const parsed = parseRoomHash(match.replace(/[.,;:!?]+$/, ''));
+    if (parsed) return parsed;
+  }
+
+  const paramMatches = raw.match(/(?:^|[\s?#])((?:r|k)=[^\s"'<>）)】，。；！？]+)/g) || [];
+  for (const match of paramMatches) {
+    const token = match.replace(/^[\s?#]+/, '').replace(/[.,;:!?]+$/, '');
+    const parsed = parseRoomHash(token);
+    if (parsed) return parsed;
+  }
+
+  return null;
+}
+
 export function buildRoomHash(roomId, secretKey, snapshotParam = '') {
   const params = new URLSearchParams();
   params.set('r', roomId);

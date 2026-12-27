@@ -6,6 +6,7 @@ import {
   deriveRoomCrypto,
   encryptBytes,
   generateRoomCredentials,
+  parseRoomLink,
 } from '../src/sync/crypto.js';
 import { calculateBalances } from '../src/core/calculator.js';
 import { detectInAppBrowser } from '../src/sync/envCheck.js';
@@ -673,5 +674,44 @@ describe('Member rename & PayMe URL sanitization', () => {
     addOrUpdatePerson(doc, { id: steven.id, name: 'Steve' }, 'Steve');
     const afterCustom = readModelFromDoc(doc);
     expect(afterCustom.groups.find((g) => g.linkedProxyPayerId === steven.id).name).toBe('陳氏家庭');
+  });
+});
+
+describe('parseRoomLink for Home Screen PWA Join-by-Link', () => {
+  it('parses full URLs, snapshot links, WhatsApp invite messages, bare hashes/params, and rejects invalid inputs', () => {
+    expect(
+      parseRoomLink('https://a77664499.github.io/Expense-Split/#r=b81737778ad336ec&k=GAn3uemfH5nVwxCLe411ED1_EAiRNh3v'),
+    ).toEqual({
+      roomId: 'b81737778ad336ec',
+      secretKey: 'GAn3uemfH5nVwxCLe411ED1_EAiRNh3v',
+      snapshotParam: '',
+    });
+
+    expect(
+      parseRoomLink('https://a77664499.github.io/Expense-Split/#r=room123&k=key_ABC-1&s=eJw123_abc='),
+    ).toEqual({
+      roomId: 'room123',
+      secretKey: 'key_ABC-1',
+      snapshotParam: 'eJw123_abc=',
+    });
+
+    const whatsappMsg = [
+      '我開咗「深圳旅行」嘅夾數表，撳入去就可以一齊記數：',
+      'https://a77664499.github.io/Expense-Split/#r=b81737778ad336ec&k=GAn3uemfH5nVwxCLe411ED1_EAiRNh3v&s=snap_99。',
+      '唔使登入裝 App！',
+    ].join('\n');
+    expect(parseRoomLink(whatsappMsg)).toEqual({
+      roomId: 'b81737778ad336ec',
+      secretKey: 'GAn3uemfH5nVwxCLe411ED1_EAiRNh3v',
+      snapshotParam: 'snap_99',
+    });
+
+    expect(parseRoomLink('#r=abc&k=xyz')).toEqual({ roomId: 'abc', secretKey: 'xyz', snapshotParam: '' });
+    expect(parseRoomLink('r=abc&k=xyz')).toEqual({ roomId: 'abc', secretKey: 'xyz', snapshotParam: '' });
+
+    expect(parseRoomLink('https://a77664499.github.io/Expense-Split/')).toBeNull();
+    expect(parseRoomLink('#r=only_room')).toBeNull();
+    expect(parseRoomLink('')).toBeNull();
+    expect(parseRoomLink('hello world')).toBeNull();
   });
 });

@@ -476,75 +476,94 @@ export default function ActivityRoom({
             </div>
           )}
 
-          <div className="mobile-whoami-bar">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, color: 'var(--navy-900)' }}>
-              <UserCircle2 size={16} />
-              {identityPerson
-                ? t(lang, 'whoami', { name: identityPerson.name })
-                : t(lang, 'whoamiUnset')}
-            </span>
-            <button
-              type="button"
-              className="btn btn-soft btn-sm"
-              onClick={() => {
-                setPendingAction(null);
-                setWhoamiOpen(true);
-              }}
-            >
-              {identityPerson ? t(lang, 'edit') : t(lang, 'whoamiUnset')}
-            </button>
-          </div>
+          {(!model.activity.name && model.people.length === 0 && model.expenses.length === 0) ? (
+            <div className="surface-card room-loading-card" id="banner-room-loading" role="status">
+              <RefreshCw size={24} className="spin-icon" style={{ color: 'var(--navy-700)' }} />
+              <h2>{t(lang, 'roomLoadingTitle')}</h2>
+              <p>{t(lang, 'roomLoadingDesc')}</p>
+              <button
+                id="btn-loading-retry-sync"
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={onSyncNow}
+              >
+                <RefreshCw size={14} />
+                {t(lang, 'retrySyncBtn')}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="mobile-whoami-bar">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600, color: 'var(--navy-900)' }}>
+                  <UserCircle2 size={16} />
+                  {identityPerson
+                    ? t(lang, 'whoami', { name: identityPerson.name })
+                    : t(lang, 'whoamiUnset')}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={() => {
+                    setPendingAction(null);
+                    setWhoamiOpen(true);
+                  }}
+                >
+                  {identityPerson ? t(lang, 'edit') : t(lang, 'whoamiUnset')}
+                </button>
+              </div>
 
-          {activeTab === 'expenses' && (
-            <ExpensesTab
-              lang={lang}
-              report={report}
-              selectedDate={activeSelectedDate}
-              onSelectDate={setSelectedDate}
-              onAddExpense={() => runOrPromptIdentity({ type: 'addExpense' })}
-              onEditExpense={(exp) => runOrPromptIdentity({ type: 'editExpense', expense: exp })}
-              deletedExpenses={model.deletedExpenses || []}
-              people={model.people}
-              onRestoreExpense={handleRestoreExpense}
-              onPurgeExpense={handlePurgeExpense}
-              onEmptyTrash={handleEmptyTrash}
-            />
-          )}
+              {activeTab === 'expenses' && (
+                <ExpensesTab
+                  lang={lang}
+                  report={report}
+                  selectedDate={activeSelectedDate}
+                  onSelectDate={setSelectedDate}
+                  onAddExpense={() => runOrPromptIdentity({ type: 'addExpense' })}
+                  onEditExpense={(exp) => runOrPromptIdentity({ type: 'editExpense', expense: exp })}
+                  deletedExpenses={model.deletedExpenses || []}
+                  people={model.people}
+                  onRestoreExpense={handleRestoreExpense}
+                  onPurgeExpense={handlePurgeExpense}
+                  onEmptyTrash={handleEmptyTrash}
+                />
+              )}
 
-          {activeTab === 'report' && (
-            <ReportTab
-              lang={lang}
-              doc={doc}
-              model={model}
-              report={report}
-              roomId={roomId}
-              secretKey={secretKey}
-              onChangeMode={(mode) => updateActivityMeta(doc, { settlementMode: mode }, actorName)}
-              onChangeCoordinator={(id) => updateActivityMeta(doc, { coordinatorPersonId: id }, actorName)}
-              onToggleTransferSettled={(key, paid) => toggleTransferSettled(doc, key, paid, actorName)}
-            />
-          )}
+              {activeTab === 'report' && (
+                <ReportTab
+                  lang={lang}
+                  doc={doc}
+                  model={model}
+                  report={report}
+                  roomId={roomId}
+                  secretKey={secretKey}
+                  onChangeMode={(mode) => updateActivityMeta(doc, { settlementMode: mode }, actorName)}
+                  onChangeCoordinator={(id) => updateActivityMeta(doc, { coordinatorPersonId: id }, actorName)}
+                  onToggleTransferSettled={(key, paid) => toggleTransferSettled(doc, key, paid, actorName)}
+                />
+              )}
 
-          {activeTab === 'people' && (
-            <PeopleFxTab
-              lang={lang}
-              model={model}
-              onAddPerson={(name) => addOrUpdatePerson(doc, { name }, actorName)}
-              onUpdatePerson={(person) => addOrUpdatePerson(doc, person, actorName)}
-              onRemovePerson={(personId) => removePerson(doc, personId, actorName)}
-              onSetProxy={(covered, proxy) => setProxyRule(doc, covered, proxy, actorName)}
-              onRemoveProxy={(covered) => removeProxyRule(doc, covered, actorName)}
-              onSetProxyGroup={(payerId, coveredIds) => setProxyGroup(doc, payerId, coveredIds, actorName)}
-              onRemoveProxyGroup={(payerId) => removeProxyGroup(doc, payerId, actorName)}
-              onTransferProxyPayer={(oldPayerId, newPayerId) =>
-                transferProxyGroupPayer(doc, oldPayerId, newPayerId, actorName)
-              }
-              onSaveGroup={(grp) => addOrUpdateGroup(doc, grp, actorName)}
-              onRemoveGroup={(groupId) => removeGroup(doc, groupId, actorName)}
-              onSetFxRate={(code, rate) => setFxRate(doc, code, rate, actorName)}
-              onBatchSetFxRates={(rates) => setMultipleFxRates(doc, rates, actorName)}
-              onChangeBaseCurrency={(base) => updateActivityMeta(doc, { baseCurrency: base }, actorName)}
-            />
+              {activeTab === 'people' && (
+                <PeopleFxTab
+                  lang={lang}
+                  model={model}
+                  onAddPerson={(name) => addOrUpdatePerson(doc, { name }, actorName)}
+                  onUpdatePerson={(person) => addOrUpdatePerson(doc, person, actorName)}
+                  onRemovePerson={(personId) => removePerson(doc, personId, actorName)}
+                  onSetProxy={(covered, proxy) => setProxyRule(doc, covered, proxy, actorName)}
+                  onRemoveProxy={(covered) => removeProxyRule(doc, covered, actorName)}
+                  onSetProxyGroup={(payerId, coveredIds) => setProxyGroup(doc, payerId, coveredIds, actorName)}
+                  onRemoveProxyGroup={(payerId) => removeProxyGroup(doc, payerId, actorName)}
+                  onTransferProxyPayer={(oldPayerId, newPayerId) =>
+                    transferProxyGroupPayer(doc, oldPayerId, newPayerId, actorName)
+                  }
+                  onSaveGroup={(grp) => addOrUpdateGroup(doc, grp, actorName)}
+                  onRemoveGroup={(groupId) => removeGroup(doc, groupId, actorName)}
+                  onSetFxRate={(code, rate) => setFxRate(doc, code, rate, actorName)}
+                  onBatchSetFxRates={(rates) => setMultipleFxRates(doc, rates, actorName)}
+                  onChangeBaseCurrency={(base) => updateActivityMeta(doc, { baseCurrency: base }, actorName)}
+                />
+              )}
+            </>
           )}
         </div>
       </main>

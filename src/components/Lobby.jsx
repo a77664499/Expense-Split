@@ -2,7 +2,9 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Baby,
+  ClipboardPaste,
   Home,
+  Link2,
   Plus,
   Sparkles,
   Upload,
@@ -19,6 +21,7 @@ import { t } from '../i18n/translations.js';
 import { CURRENCY_LIST, getCurrencyMeta } from '../core/currencies.js';
 import { parseActivityJson } from '../core/export.js';
 import { formatLocalDate, getLocalIsoDate } from '../core/utils.js';
+import { parseRoomLink } from '../sync/crypto.js';
 import { detectInAppBrowser, dismissBanner, isDismissedBanner } from '../sync/envCheck.js';
 import LangToggle from './LangToggle.jsx';
 
@@ -31,6 +34,7 @@ export default function Lobby({
   onCreateActivity,
   onStartDemo,
   onOpenActivity,
+  onJoinByLink,
   onRemoveActivity,
   onImportModel,
 }) {
@@ -51,8 +55,39 @@ export default function Lobby({
   const [myName, setMyName] = useState('');
   const [error, setError] = useState('');
   const [importError, setImportError] = useState('');
+  const [joinLinkDraft, setJoinLinkDraft] = useState('');
+  const [joinLinkError, setJoinLinkError] = useState('');
   const [inAppDismissed, setInAppDismissed] = useState(() => isDismissedBanner(IN_APP_BANNER_KEY));
   const fileInputRef = useRef(null);
+  const joinLinkInputRef = useRef(null);
+
+  const handleJoinLinkSubmit = (e) => {
+    e.preventDefault();
+    const parsed = parseRoomLink(joinLinkDraft);
+    if (!parsed) {
+      setJoinLinkError(t(lang, 'joinLinkError'));
+      return;
+    }
+    setJoinLinkError('');
+    setJoinLinkDraft('');
+    if (onJoinByLink) {
+      onJoinByLink(parsed);
+    }
+  };
+
+  const handlePasteJoinLink = async () => {
+    try {
+      const text = await navigator.clipboard?.readText();
+      if (text && text.trim()) {
+        setJoinLinkDraft(text.trim());
+        setJoinLinkError('');
+        return;
+      }
+    } catch {
+      // Clipboard read may be denied on some browsers; fall back to focusing input
+    }
+    joinLinkInputRef.current?.focus();
+  };
 
   const inApp = useMemo(() => detectInAppBrowser(), []);
   const unsyncedCount = useMemo(
@@ -348,6 +383,57 @@ export default function Lobby({
               {importError}
             </div>
           )}
+
+          <section className="surface-card join-link-card" aria-label={t(lang, 'joinLinkTitle')}>
+            <div className="join-link-header">
+              <div className="join-link-title">
+                <Link2 size={16} />
+                <h2>{t(lang, 'joinLinkTitle')}</h2>
+              </div>
+              <p className="join-link-hint">{t(lang, 'joinLinkHint')}</p>
+            </div>
+            <form className="join-link-form" onSubmit={handleJoinLinkSubmit}>
+              <input
+                ref={joinLinkInputRef}
+                id="input-join-link"
+                type="text"
+                className="input"
+                value={joinLinkDraft}
+                onChange={(e) => {
+                  setJoinLinkDraft(e.target.value);
+                  if (joinLinkError) setJoinLinkError('');
+                }}
+                placeholder={t(lang, 'joinLinkPlaceholder')}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck="false"
+              />
+              <div className="join-link-actions">
+                <button
+                  id="btn-paste-join-link"
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={handlePasteJoinLink}
+                >
+                  <ClipboardPaste size={15} />
+                  {t(lang, 'joinLinkPasteBtn')}
+                </button>
+                <button
+                  id="btn-join-link-submit"
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                >
+                  <ArrowRight size={15} />
+                  {t(lang, 'joinLinkSubmitBtn')}
+                </button>
+              </div>
+            </form>
+            {joinLinkError && (
+              <div id="join-link-error" className="error-box" style={{ marginTop: 10 }}>
+                {joinLinkError}
+              </div>
+            )}
+          </section>
 
           <div className="section-heading-row">
             <h2 className="section-heading">{t(lang, 'savedActivities')}</h2>

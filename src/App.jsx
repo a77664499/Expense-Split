@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { detectInitialLang, saveLang } from './i18n/translations.js';
+import { detectInitialLang, saveLang, t } from './i18n/translations.js';
+import { getLocalIsoDate } from './core/utils.js';
 import { buildRoomHash, generateRoomCredentials, parseRoomHash } from './sync/crypto.js';
 import {
   getRememberedIdentity,
@@ -132,11 +133,34 @@ export default function App() {
     };
   }, [activeRoom?.roomId, activeRoom?.secretKey]);
 
-  const enterRoom = (roomId, secretKey, seedSpec = null) => {
+  const enterRoom = (roomId, secretKey, seedSpec = null, snapshotParam = '') => {
     pendingSeedRef.current = seedSpec ? { roomId, ...seedSpec } : null;
     const hash = buildRoomHash(roomId, secretKey);
     window.history.pushState(null, '', hash);
-    setActiveRoom({ roomId, secretKey, snapshotParam: '' });
+    setActiveRoom({ roomId, secretKey, snapshotParam: snapshotParam || '' });
+  };
+
+  const handleJoinByLink = ({ roomId, secretKey, snapshotParam = '' }) => {
+    const existing = loadActivityIndex().find((item) => item.roomId === roomId);
+    if (!existing) {
+      upsertActivityIndex({
+        roomId,
+        secretKey,
+        name: t(lang, 'joinLinkSyncingName'),
+        date: getLocalIsoDate(),
+        baseCurrency: 'HKD',
+        peopleCount: 0,
+        expenseCount: 0,
+      });
+    } else {
+      upsertActivityIndex({
+        ...existing,
+        roomId,
+        secretKey,
+      });
+    }
+    setSavedActivities(loadActivityIndex());
+    enterRoom(roomId, secretKey, null, snapshotParam);
   };
 
   const handleCreateActivity = ({ name, date, baseCurrency, initialMembers, initialGroups = [], myName }) => {
@@ -205,6 +229,7 @@ export default function App() {
         onCreateActivity={handleCreateActivity}
         onStartDemo={handleStartDemo}
         onOpenActivity={handleOpenActivity}
+        onJoinByLink={handleJoinByLink}
         onRemoveActivity={handleRemoveActivity}
         onImportModel={handleImportModel}
       />

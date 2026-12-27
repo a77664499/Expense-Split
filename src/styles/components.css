@@ -156,7 +156,7 @@
 .lobby-header {
   background: linear-gradient(155deg, var(--navy-950) 0%, var(--navy-900) 58%, var(--navy-800) 100%);
   color: #ffffff;
-  padding: 20px 0 44px;
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 0 44px;
 }
 
 .lobby-topbar {
@@ -361,6 +361,7 @@
   position: sticky;
   top: 0;
   z-index: 30;
+  padding-top: env(safe-area-inset-top, 0px);
   background: var(--navy-900);
   color: #ffffff;
   box-shadow: 0 2px 10px rgba(15, 35, 55, 0.14);
@@ -1644,7 +1645,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 0;
+  padding: env(safe-area-inset-top, 0px) 0 0;
 }
 
 @media (min-width: 640px) {
@@ -2670,6 +2671,105 @@
     justify-content: flex-end;
     flex-wrap: wrap;
   }
+}
+
+/* ============================================
+   Join by Link Card (Home Screen PWA) & Syncing State
+   ============================================ */
+.join-link-card {
+  padding: 16px 18px;
+  margin-bottom: 22px;
+}
+
+.join-link-header {
+  margin-bottom: 12px;
+}
+
+.join-link-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--navy-900);
+}
+
+.join-link-title h2 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+.join-link-hint {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-600);
+}
+
+.join-link-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.join-link-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+@media (min-width: 640px) {
+  .join-link-form {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .join-link-form .input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .join-link-actions {
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+  }
+}
+
+.room-loading-card {
+  padding: 36px 22px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.room-loading-card h2 {
+  margin: 4px 0 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+
+.room-loading-card p {
+  margin: 0 0 6px;
+  max-width: 460px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-600);
+}
+
+@keyframes spin360 {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin-icon {
+  animation: spin360 1.2s linear infinite;
 }
 
 
