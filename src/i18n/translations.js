@@ -206,6 +206,8 @@ export const TRANSLATIONS = {
     errParticipants: '請最少揀選一位參與者。',
     errExactSum: '指定金額總和必須大於 0，並建議對齊總額。',
     errWeights: '請最少俾一位參與者大於 0 嘅權重。',
+    errServiceCharge: '服務費／折扣百分比無效（折扣唔可以達 100% 或以上）。',
+    errFxRate: '請輸入大於 0 嘅匯率。',
 
     // Report Tab
     reportTitle: '結算報表',
@@ -257,8 +259,11 @@ export const TRANSLATIONS = {
     membersTitle: '成員與收款資料',
     addMemberPlaceholder: '輸入新成員名稱',
     addMemberBtn: '新增',
+    renameMemberBtn: '改名',
     fpsPlaceholder: 'FPS 號碼 / Email（選填）',
     paymePlaceholder: 'PayMe Link（選填）',
+    memberEmptyError: '成員名稱唔可以留空。',
+    paymeInvalidError: 'PayMe 連結格式唔正確（例：https://payme.hsbc/...）。',
     memberInUseError: '「{name}」已經有開支紀錄，唔可以直接刪除。',
     memberDupError: '已經有同名成員啦！',
     proxyTitle: '代付規則（家庭 / 情侶合單）',
@@ -542,6 +547,8 @@ export const TRANSLATIONS = {
     errParticipants: 'Select at least one participant.',
     errExactSum: 'Exact shares must total more than 0.',
     errWeights: 'Give at least one participant a weight above 0.',
+    errServiceCharge: 'Invalid service charge / discount percentage (must be above -100%).',
+    errFxRate: 'Enter an exchange rate greater than 0.',
 
     // Report Tab
     reportTitle: 'Settlement Report',
@@ -593,8 +600,11 @@ export const TRANSLATIONS = {
     membersTitle: 'Members & Payment Info',
     addMemberPlaceholder: 'New member name',
     addMemberBtn: 'Add',
+    renameMemberBtn: 'Rename',
     fpsPlaceholder: 'FPS ID / Email (optional)',
     paymePlaceholder: 'PayMe link (optional)',
+    memberEmptyError: 'Member name cannot be empty.',
+    paymeInvalidError: 'Enter a valid PayMe URL (e.g. https://payme.hsbc/...).',
     memberInUseError: '"{name}" is referenced by expenses or rules and cannot be removed.',
     memberDupError: 'A member with that name already exists.',
     proxyTitle: 'Proxy Payments (Family / Couple)',

@@ -249,7 +249,7 @@ export default function ExpensesTab({
         </button>
       </div>
 
-      {report.expenseDates.length > 1 && (
+      {(report.expenseDates.length > 1 || Boolean(selectedDate)) && (
         <div className="filter-row" role="group" aria-label="Filter by date">
           <button
             type="button"

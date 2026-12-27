@@ -18,6 +18,7 @@ import {
 import { t } from '../i18n/translations.js';
 import { CURRENCY_LIST, getCurrencyMeta } from '../core/currencies.js';
 import { parseActivityJson } from '../core/export.js';
+import { formatLocalDate, getLocalIsoDate } from '../core/utils.js';
 import { detectInAppBrowser, dismissBanner, isDismissedBanner } from '../sync/envCheck.js';
 import LangToggle from './LangToggle.jsx';
 
@@ -35,7 +36,7 @@ export default function Lobby({
 }) {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => getLocalIsoDate());
   const [baseCurrency, setBaseCurrency] = useState('HKD');
   const [memberDraft, setMemberDraft] = useState('');
   const [members, setMembers] = useState([]);
@@ -61,6 +62,7 @@ export default function Lobby({
 
   const resetCreateForm = () => {
     setName('');
+    setDate(getLocalIsoDate());
     setMemberDraft('');
     setMembers([]);
     setChildMemberKeys([]);
@@ -252,6 +254,7 @@ export default function Lobby({
                 className="btn btn-lg btn-hero-primary"
                 onClick={() => {
                   setError('');
+                  setDate(getLocalIsoDate());
                   setShowCreate(true);
                 }}
               >
@@ -398,7 +401,7 @@ export default function Lobby({
                   <div className="activity-card-footer">
                     <span>
                       {t(lang, 'lastOpened', {
-                        date: String(item.updatedAt || item.date || '').slice(0, 10),
+                        date: formatLocalDate(item.updatedAt || item.date),
                       })}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

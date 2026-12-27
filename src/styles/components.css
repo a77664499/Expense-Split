@@ -1158,7 +1158,7 @@
 
 @media (min-width: 768px) {
   .member-row {
-    grid-template-columns: minmax(140px, 0.9fr) 1fr 1.2fr auto;
+    grid-template-columns: minmax(195px, 1.05fr) 1fr 1.2fr auto;
     align-items: center;
     gap: 10px;
   }
@@ -1166,10 +1166,51 @@
 
 .member-name-cell {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   font-weight: 700;
   color: var(--navy-900);
+}
+
+.member-name-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.member-rename-btn {
+  width: 26px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  padding: 0 !important;
+  color: var(--ink-400) !important;
+}
+
+.member-rename-btn:hover {
+  color: var(--navy-900) !important;
+  background: var(--ice-50) !important;
+}
+
+.member-rename-inline {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.member-rename-input {
+  flex: 1;
+  min-width: 96px;
+}
+
+.member-rename-action {
+  width: 30px !important;
+  height: 30px !important;
+  min-height: 30px !important;
+  padding: 0 !important;
+  flex-shrink: 0;
 }
 
 .avatar-dot {

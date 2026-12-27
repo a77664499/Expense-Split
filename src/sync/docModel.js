@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import { deflateSync, inflateSync } from 'fflate';
 import { getDefaultRatesForBase } from '../core/currencies.js';
+import { getLocalIsoDate, normalizeSafeHttpUrl } from '../core/utils.js';
 import { bytesToBase64Url, base64UrlToBytes } from './crypto.js';
 
 const INDEX_KEY = 'splitledger_index_v1';
@@ -264,7 +265,7 @@ export function readModelFromDoc(doc) {
     activity: {
       id: String(meta.get('id') || ''),
       name: String(meta.get('name') || ''),
-      date: String(meta.get('date') || new Date().toISOString().slice(0, 10)),
+      date: String(meta.get('date') || getLocalIsoDate()),
       baseCurrency,
       coordinatorPersonId: String(meta.get('coordinatorPersonId') || ''),
       settlementMode: meta.get('settlementMode') === 'direct' ? 'direct' : 'coordinator',
@@ -322,15 +323,22 @@ export function updateActivityMeta(doc, patch, actor = '') {
 export function addOrUpdatePerson(doc, person, actor = '') {
   const now = new Date().toISOString();
   const id = person.id || makeId('person');
-  mutateDoc(doc, ({ meta, people, auditLog }) => {
+  mutateDoc(doc, ({ meta, people, groups, auditLog }) => {
     const existing = people.get(id);
+    const requestedName = String(person.name ?? existing?.name ?? '').trim();
+    const cleanName = requestedName || existing?.name || '';
+    if (!cleanName) return;
+    const rawPayme = String(
+      person.paymeUrl !== undefined ? person.paymeUrl : (existing?.paymeUrl ?? ''),
+    ).trim();
+    const safePayme = rawPayme ? normalizeSafeHttpUrl(rawPayme) : '';
     const nextOrder = existing?.order ?? person.order ?? people.size + 1;
     const record = {
       id,
-      name: String(person.name || '').trim(),
+      name: cleanName,
       order: nextOrder,
       fpsId: String(person.fpsId ?? existing?.fpsId ?? '').trim(),
-      paymeUrl: String(person.paymeUrl ?? existing?.paymeUrl ?? '').trim(),
+      paymeUrl: safePayme,
       isChild: person.isChild !== undefined ? Boolean(person.isChild) : Boolean(existing?.isChild),
       createdAt: existing?.createdAt || now,
     };
@@ -338,6 +346,26 @@ export function addOrUpdatePerson(doc, person, actor = '') {
     meta.set('updatedAt', now);
     if (!existing) {
       pushAudit(auditLog, actor, 'ADD_PERSON', record.name);
+    } else if (existing.name !== record.name) {
+      const oldName = existing.name;
+      const newName = record.name;
+      const groupUpdates = [];
+      groups.forEach((val, key) => {
+        if (val?.linkedProxyPayerId !== id) return;
+        let nextGroupName = val.name;
+        if (val.name === `${oldName} 一家`) {
+          nextGroupName = `${newName} 一家`;
+        } else if (val.name === `${oldName}'s Family` || val.name === `${oldName}’s Family`) {
+          nextGroupName = `${newName}'s Family`;
+        }
+        if (nextGroupName !== val.name) {
+          groupUpdates.push([key, { ...val, name: nextGroupName, updatedAt: now }]);
+        }
+      });
+      for (const [key, nextVal] of groupUpdates) {
+        groups.set(key, nextVal);
+      }
+      pushAudit(auditLog, actor, 'RENAME_PERSON', `${oldName} → ${newName}`);
     }
   });
   return id;
@@ -377,7 +405,7 @@ export function addOrUpdateExpense(doc, expense, actor = '') {
     const existing = expenses.get(id);
     const record = {
       id,
-      date: expense.date || new Date().toISOString().slice(0, 10),
+      date: expense.date || getLocalIsoDate(),
       description: String(expense.description || '').trim(),
       remark: String(expense.remark || '').trim(),
       originalCurrency: String(expense.originalCurrency || meta.get('baseCurrency') || 'HKD').toUpperCase(),
@@ -726,7 +754,7 @@ export function importModelIntoDoc(doc, model, roomId) {
   mutateDoc(doc, ({ meta, people, expenses, proxies, groups, fxRates, settledTransfers, auditLog }) => {
     meta.set('id', roomId);
     meta.set('name', model.activity.name);
-    meta.set('date', model.activity.date || now.slice(0, 10));
+    meta.set('date', model.activity.date || getLocalIsoDate());
     meta.set('baseCurrency', base);
     meta.set('coordinatorPersonId', model.activity.coordinatorPersonId || '');
     meta.set('settlementMode', model.activity.settlementMode === 'direct' ? 'direct' : 'coordinator');

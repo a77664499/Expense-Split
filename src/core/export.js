@@ -1,4 +1,5 @@
 import { formatMoney, minorToMajorNumber } from './currencies.js';
+import { getLocalIsoDate, normalizeSafeHttpUrl } from './utils.js';
 
 function escapeCsvCell(value) {
   const str = String(value ?? '');
@@ -46,8 +47,9 @@ export function buildWhatsAppSummary(report, model, options = {}) {
   if (includePaymentInfo && report.transferRows.length > 0) {
     const payees = new Map();
     for (const tr of report.transferRows) {
-      if ((tr.toFpsId || tr.toPaymeUrl) && !payees.has(tr.toPersonId)) {
-        payees.set(tr.toPersonId, { name: tr.toName, fpsId: tr.toFpsId, paymeUrl: tr.toPaymeUrl });
+      const safePaymeUrl = normalizeSafeHttpUrl(tr.toPaymeUrl);
+      if ((tr.toFpsId || safePaymeUrl) && !payees.has(tr.toPersonId)) {
+        payees.set(tr.toPersonId, { name: tr.toName, fpsId: tr.toFpsId, paymeUrl: safePaymeUrl });
       }
     }
     if (payees.size > 0) {
@@ -239,7 +241,7 @@ export function parseActivityJson(jsonStr) {
   return {
     activity: {
       name: String(data.activity.name),
-      date: String(data.activity.date || new Date().toISOString().slice(0, 10)),
+      date: String(data.activity.date || getLocalIsoDate()),
       baseCurrency: String(data.activity.baseCurrency || data.activity.currency || 'HKD').toUpperCase(),
       coordinatorPersonId: String(data.activity.coordinatorPersonId || ''),
       settlementMode: data.activity.settlementMode === 'direct' ? 'direct' : 'coordinator',
@@ -249,7 +251,7 @@ export function parseActivityJson(jsonStr) {
       name: String(p.name || '').trim(),
       order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx + 1,
       fpsId: String(p.fpsId || ''),
-      paymeUrl: String(p.paymeUrl || ''),
+      paymeUrl: normalizeSafeHttpUrl(p.paymeUrl),
       isChild: Boolean(p.isChild),
     })).filter((p) => p.name),
     expenses: data.expenses,

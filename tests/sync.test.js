@@ -596,3 +596,82 @@ describe('Child role persistence & CRDT sync', () => {
     expect(mergedB['Shared Kid'].isChild).toBe(true);
   });
 });
+
+describe('Member rename & PayMe URL sanitization', () => {
+  it('renames a member preserving expenses, updates default linked family group name, preserves custom group name, ignores empty name, and sanitizes paymeUrl', () => {
+    const doc = createActivityDoc();
+    initializeActivityMeta(doc, {
+      id: 'room_rename',
+      name: 'Rename QA',
+      date: '2026-12-27',
+      baseCurrency: 'HKD',
+      initialMembers: ['Peter'],
+      initialGroups: [
+        { name: 'Stephen 一家', members: ['Stephen', 'Helen', 'Cild 1'], mergeBilling: true },
+        { name: '特別組', members: ['Peter', 'Helen'], mergeBilling: false },
+      ],
+    });
+
+    const initial = readModelFromDoc(doc);
+    const byName = Object.fromEntries(initial.people.map((p) => [p.name, p]));
+    addOrUpdateExpense(
+      doc,
+      {
+        id: 'exp_r1',
+        date: '2026-12-27',
+        description: 'Lunch',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 30000,
+        payerId: byName.Stephen.id,
+        participantIds: [byName.Stephen.id, byName.Helen.id, byName['Cild 1'].id],
+      },
+      'Stephen',
+    );
+
+    // Rename Stephen -> Steven (updates default linked family group name)
+    addOrUpdatePerson(
+      doc,
+      { id: byName.Stephen.id, name: 'Steven', paymeUrl: 'payme.hsbc/steven' },
+      'Stephen',
+    );
+    // Rename Cild 1 -> Child 1 and try unsafe PayMe URL
+    addOrUpdatePerson(
+      doc,
+      { id: byName['Cild 1'].id, name: 'Child 1', paymeUrl: 'javascript:alert(1)' },
+      'Steven',
+    );
+    // Empty name update must preserve existing name
+    addOrUpdatePerson(doc, { id: byName.Helen.id, name: '   ' }, 'Steven');
+
+    const after = readModelFromDoc(doc);
+    const steven = after.people.find((p) => p.id === byName.Stephen.id);
+    const child1 = after.people.find((p) => p.id === byName['Cild 1'].id);
+    const helen = after.people.find((p) => p.id === byName.Helen.id);
+
+    expect(steven.name).toBe('Steven');
+    expect(steven.paymeUrl).toBe('https://payme.hsbc/steven');
+    expect(child1.name).toBe('Child 1');
+    expect(child1.paymeUrl).toBe('');
+    expect(helen.name).toBe('Helen');
+
+    expect(after.groups.find((g) => g.linkedProxyPayerId === steven.id).name).toBe('Steven 一家');
+    expect(after.auditLog.some((a) => a.action === 'RENAME_PERSON' && a.detail === 'Stephen → Steven')).toBe(true);
+    expect(after.auditLog.some((a) => a.action === 'RENAME_PERSON' && a.detail === 'Cild 1 → Child 1')).toBe(true);
+
+    // Balances stay intact and reconcile to zero
+    const calc = calculateBalances(after);
+    expect(calc.totalBaseMinor).toBe(30000);
+    expect(calc.balances.reduce((s, b) => s + b.netMinor, 0)).toBe(0);
+
+    // Custom family group name is preserved on rename
+    const linked = after.groups.find((g) => g.linkedProxyPayerId === steven.id);
+    addOrUpdateGroup(
+      doc,
+      { id: linked.id, name: '陳氏家庭', memberIds: linked.memberIds, linkedProxyPayerId: steven.id },
+      'Steven',
+    );
+    addOrUpdatePerson(doc, { id: steven.id, name: 'Steve' }, 'Steve');
+    const afterCustom = readModelFromDoc(doc);
+    expect(afterCustom.groups.find((g) => g.linkedProxyPayerId === steven.id).name).toBe('陳氏家庭');
+  });
+});

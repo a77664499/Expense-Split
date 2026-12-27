@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { formatMoney } from '../core/currencies.js';
+import { normalizeSafeHttpUrl } from '../core/utils.js';
 import {
   buildReportCsv,
   buildWhatsAppSummary,
@@ -242,16 +243,20 @@ export default function ReportTab({
                           : `${t(lang, 'copyFps')}: ${tr.toFpsId}`}
                       </button>
                     )}
-                    {tr.toPaymeUrl && (
-                      <a
-                        className="badge badge-danger"
-                        href={tr.toPaymeUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <ExternalLink size={11} /> {t(lang, 'openPayMe')}
-                      </a>
-                    )}
+                    {(() => {
+                      const safePaymeUrl = normalizeSafeHttpUrl(tr.toPaymeUrl);
+                      if (!safePaymeUrl) return null;
+                      return (
+                        <a
+                          className="badge badge-danger"
+                          href={safePaymeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLink size={11} /> {t(lang, 'openPayMe')}
+                        </a>
+                      );
+                    })()}
                   </div>
                 </div>
 

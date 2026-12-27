@@ -1,3 +1,5 @@
+import { getLocalIsoDate } from './utils.js';
+
 export const CURRENCIES = {
   HKD: { code: 'HKD', symbol: 'HK$', decimals: 2, defaultRateToHKD: 1, apiCode: 'hkd', nameZh: '港幣', nameEn: 'HK Dollar' },
   RMB: { code: 'RMB', symbol: '¥', decimals: 2, defaultRateToHKD: 1.08, apiCode: 'cny', nameZh: '人民幣', nameEn: 'Chinese Yuan' },
@@ -111,7 +113,7 @@ export async function fetchLiveRates(baseCurrency) {
         rates[code] = roundRate(1 / baseToForeign);
       }
     }
-    return { rates, date: json.date || new Date().toISOString().slice(0, 10) };
+    return { rates, date: json.date || getLocalIsoDate() };
   } finally {
     clearTimeout(timeout);
   }

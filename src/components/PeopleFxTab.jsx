@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Baby,
@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Home,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -22,6 +23,283 @@ import {
 } from '../core/currencies.js';
 import { validateProxyRules } from '../core/calculator.js';
 import { buildQuickSelectGroups } from '../core/groups.js';
+import { normalizeSafeHttpUrl } from '../core/utils.js';
+
+function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, onMemberError }) {
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(person.name || '');
+
+  const [fpsDraft, setFpsDraft] = useState(person.fpsId || '');
+  const [fpsFocused, setFpsFocused] = useState(false);
+  const [fpsDirty, setFpsDirty] = useState(false);
+
+  const [paymeDraft, setPaymeDraft] = useState(person.paymeUrl || '');
+  const [paymeFocused, setPaymeFocused] = useState(false);
+  const [paymeDirty, setPaymeDirty] = useState(false);
+
+  useEffect(() => {
+    if (!editingName) {
+      setNameDraft(person.name || '');
+    }
+  }, [person.name, editingName]);
+
+  useEffect(() => {
+    if (!fpsFocused) {
+      setFpsDraft(person.fpsId || '');
+      setFpsDirty(false);
+    }
+  }, [person.fpsId, fpsFocused]);
+
+  useEffect(() => {
+    if (!paymeFocused) {
+      setPaymeDraft(person.paymeUrl || '');
+      setPaymeDirty(false);
+    }
+  }, [person.paymeUrl, paymeFocused]);
+
+  const commitRename = () => {
+    const clean = nameDraft.trim();
+    if (!clean) {
+      onMemberError(t(lang, 'memberEmptyError'));
+      return;
+    }
+    if (people.some((p) => p.id !== person.id && p.name.trim().toLowerCase() === clean.toLowerCase())) {
+      onMemberError(t(lang, 'memberDupError'));
+      return;
+    }
+    onMemberError('');
+    if (clean !== person.name) {
+      onUpdatePerson({ ...person, name: clean });
+    }
+    setEditingName(false);
+  };
+
+  const cancelRename = () => {
+    setNameDraft(person.name || '');
+    onMemberError('');
+    setEditingName(false);
+  };
+
+  const handleFpsBlur = () => {
+    setFpsFocused(false);
+    if (!fpsDirty) return;
+    const clean = fpsDraft.trim();
+    setFpsDirty(false);
+    if (clean !== (person.fpsId || '')) {
+      onUpdatePerson({ ...person, fpsId: clean });
+    }
+  };
+
+  const handlePaymeBlur = () => {
+    setPaymeFocused(false);
+    if (!paymeDirty) return;
+    const trimmed = paymeDraft.trim();
+    setPaymeDirty(false);
+    if (!trimmed) {
+      onMemberError('');
+      if ((person.paymeUrl || '') !== '') {
+        onUpdatePerson({ ...person, paymeUrl: '' });
+      }
+      return;
+    }
+    const normalized = normalizeSafeHttpUrl(trimmed);
+    if (!normalized) {
+      onMemberError(t(lang, 'paymeInvalidError'));
+      setPaymeDraft(person.paymeUrl || '');
+      return;
+    }
+    onMemberError('');
+    setPaymeDraft(normalized);
+    if (normalized !== (person.paymeUrl || '')) {
+      onUpdatePerson({ ...person, paymeUrl: normalized });
+    }
+  };
+
+  return (
+    <div className="member-row">
+      <div className="member-name-cell">
+        <span className="avatar-dot">
+          {person.name.slice(0, 2).toUpperCase()}
+        </span>
+        {editingName ? (
+          <div className="member-rename-inline">
+            <input
+              id={`input-rename-member-${person.id}`}
+              className="input input-sm member-rename-input"
+              value={nameDraft}
+              autoFocus
+              aria-label={t(lang, 'renameMemberBtn')}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitRename();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  cancelRename();
+                }
+              }}
+            />
+            <button
+              id={`btn-save-rename-${person.id}`}
+              type="button"
+              className="btn btn-primary btn-icon member-rename-action"
+              onClick={commitRename}
+              aria-label={t(lang, 'saveMeta')}
+              title={t(lang, 'saveMeta')}
+            >
+              <Check size={14} />
+            </button>
+            <button
+              id={`btn-cancel-rename-${person.id}`}
+              type="button"
+              className="btn btn-ghost btn-icon member-rename-action"
+              onClick={cancelRename}
+              aria-label={t(lang, 'cancel')}
+              title={t(lang, 'cancel')}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : (
+          <>
+            <span className="member-name-text">{person.name}</span>
+            <button
+              id={`btn-rename-member-${person.id}`}
+              type="button"
+              className="btn btn-ghost btn-icon member-rename-btn"
+              onClick={() => {
+                setNameDraft(person.name || '');
+                onMemberError('');
+                setEditingName(true);
+              }}
+              aria-label={`${t(lang, 'renameMemberBtn')} ${person.name}`}
+              title={t(lang, 'renameMemberBtn')}
+            >
+              <Pencil size={13} />
+            </button>
+          </>
+        )}
+        <button
+          id={`btn-toggle-child-${person.id}`}
+          type="button"
+          className={`child-role-toggle ${person.isChild ? 'is-child' : ''}`}
+          aria-pressed={Boolean(person.isChild)}
+          title={t(lang, 'toggleChildRoleTitle')}
+          onClick={() => onUpdatePerson({ ...person, isChild: !person.isChild })}
+        >
+          {person.isChild && <Baby size={12} />}
+          <span>{person.isChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')}</span>
+        </button>
+      </div>
+      <input
+        id={`input-fps-${person.id}`}
+        className="input input-sm"
+        value={fpsDraft}
+        onFocus={() => setFpsFocused(true)}
+        onChange={(e) => {
+          setFpsDraft(e.target.value);
+          setFpsDirty(true);
+        }}
+        onBlur={handleFpsBlur}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            setFpsDraft(person.fpsId || '');
+            setFpsDirty(false);
+            e.currentTarget.blur();
+          }
+        }}
+        placeholder={t(lang, 'fpsPlaceholder')}
+        aria-label={`${person.name} FPS`}
+      />
+      <input
+        id={`input-payme-${person.id}`}
+        className="input input-sm"
+        value={paymeDraft}
+        onFocus={() => setPaymeFocused(true)}
+        onChange={(e) => {
+          setPaymeDraft(e.target.value);
+          setPaymeDirty(true);
+        }}
+        onBlur={handlePaymeBlur}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            setPaymeDraft(person.paymeUrl || '');
+            setPaymeDirty(false);
+            onMemberError('');
+            e.currentTarget.blur();
+          }
+        }}
+        placeholder={t(lang, 'paymePlaceholder')}
+        aria-label={`${person.name} PayMe`}
+      />
+      <button
+        type="button"
+        className="btn btn-ghost btn-icon"
+        onClick={() => onTryRemoveMember(person)}
+        aria-label={`${t(lang, 'delete')} ${person.name}`}
+        title={t(lang, 'delete')}
+      >
+        <Trash2 size={15} style={{ color: 'var(--ink-400)' }} />
+      </button>
+    </div>
+  );
+}
+
+function FxRateInput({ code, rate, onSetFxRate }) {
+  const [draft, setDraft] = useState(rate != null ? String(rate) : '');
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(rate != null ? String(rate) : '');
+    }
+  }, [rate, focused]);
+
+  const commitRate = () => {
+    setFocused(false);
+    const trimmed = draft.trim();
+    const val = Number(trimmed);
+    if (trimmed !== '' && Number.isFinite(val) && val > 0) {
+      setDraft(String(val));
+      if (Math.abs(val - Number(rate || 0)) > 1e-12) {
+        onSetFxRate(code, val);
+      }
+    } else {
+      setDraft(rate != null ? String(rate) : '');
+    }
+  };
+
+  return (
+    <input
+      id={`fx-${code}`}
+      type="number"
+      inputMode="decimal"
+      step="any"
+      min="0"
+      className="input input-sm num"
+      value={draft}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commitRate}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setDraft(rate != null ? String(rate) : '');
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
 
 export default function PeopleFxTab({
   lang,
@@ -410,56 +688,15 @@ export default function PeopleFxTab({
 
           <div>
             {people.map((person) => (
-              <div key={person.id} className="member-row">
-                <div className="member-name-cell">
-                  <span className="avatar-dot">
-                    {person.name.slice(0, 2).toUpperCase()}
-                  </span>
-                  <span>{person.name}</span>
-                  <button
-                    id={`btn-toggle-child-${person.id}`}
-                    type="button"
-                    className={`child-role-toggle ${person.isChild ? 'is-child' : ''}`}
-                    aria-pressed={Boolean(person.isChild)}
-                    title={t(lang, 'toggleChildRoleTitle')}
-                    onClick={() => onUpdatePerson({ ...person, isChild: !person.isChild })}
-                  >
-                    {person.isChild && <Baby size={12} />}
-                    <span>{person.isChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')}</span>
-                  </button>
-                </div>
-                <input
-                  className="input input-sm"
-                  defaultValue={person.fpsId || ''}
-                  onBlur={(e) => {
-                    if (e.target.value.trim() !== (person.fpsId || '')) {
-                      onUpdatePerson({ ...person, fpsId: e.target.value.trim() });
-                    }
-                  }}
-                  placeholder={t(lang, 'fpsPlaceholder')}
-                  aria-label={`${person.name} FPS`}
-                />
-                <input
-                  className="input input-sm"
-                  defaultValue={person.paymeUrl || ''}
-                  onBlur={(e) => {
-                    if (e.target.value.trim() !== (person.paymeUrl || '')) {
-                      onUpdatePerson({ ...person, paymeUrl: e.target.value.trim() });
-                    }
-                  }}
-                  placeholder={t(lang, 'paymePlaceholder')}
-                  aria-label={`${person.name} PayMe`}
-                />
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-icon"
-                  onClick={() => handleTryRemoveMember(person)}
-                  aria-label={`${t(lang, 'delete')} ${person.name}`}
-                  title={t(lang, 'delete')}
-                >
-                  <Trash2 size={15} style={{ color: 'var(--ink-400)' }} />
-                </button>
-              </div>
+              <MemberRow
+                key={person.id}
+                person={person}
+                people={people}
+                lang={lang}
+                onUpdatePerson={onUpdatePerson}
+                onTryRemoveMember={handleTryRemoveMember}
+                onMemberError={setMemberError}
+              />
             ))}
           </div>
         </div>
@@ -1024,19 +1261,10 @@ export default function PeopleFxTab({
                     </span>
                     {isUsed && <span className="badge badge-navy" style={{ fontSize: 10 }}>✓</span>}
                   </label>
-                  <input
-                    id={`fx-${code}`}
-                    type="number"
-                    step="0.0001"
-                    min="0"
-                    className="input input-sm num"
-                    value={model.fxRates?.[code] ?? ''}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (Number.isFinite(val) && val > 0) {
-                        onSetFxRate(code, val);
-                      }
-                    }}
+                  <FxRateInput
+                    code={code}
+                    rate={model.fxRates?.[code]}
+                    onSetFxRate={onSetFxRate}
                   />
                 </div>
               );

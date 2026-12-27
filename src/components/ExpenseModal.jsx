@@ -11,6 +11,7 @@ import {
 } from '../core/currencies.js';
 import { resolveExpenseBaseMinor, splitExpense } from '../core/calculator.js';
 import { buildQuickSelectGroups, toggleGroupSelection } from '../core/groups.js';
+import { getLocalIsoDate } from '../core/utils.js';
 
 const DESC_PRESETS = {
   'zh-HK': ['早餐', '午餐', '晚餐', '的士錢', '飲品小食', '門票', '酒店', '超市'],
@@ -42,7 +43,7 @@ export default function ExpenseModal({
   const [description, setDescription] = useState(editingExpense?.description || '');
   const [remark, setRemark] = useState(editingExpense?.remark || '');
   const [date, setDate] = useState(
-    editingExpense?.date || model.activity.date || new Date().toISOString().slice(0, 10),
+    editingExpense?.date || model.activity.date || getLocalIsoDate(),
   );
   const [currency, setCurrency] = useState(initialCurrency);
   const [showMoreCurrencies, setShowMoreCurrencies] = useState(!QUICK_CURRENCIES.includes(initialCurrency));
@@ -282,7 +283,21 @@ export default function ExpenseModal({
       }
     }
 
+    if (servicePreset === 'custom' && customPctStr.trim() !== '') {
+      const pctNum = Number(customPctStr);
+      if (!Number.isFinite(pctNum) || pctNum <= -100) {
+        setError(t(lang, 'errServiceCharge'));
+        return;
+      }
+    }
+
     const fxOverrideNum = fxOverrideStr.trim() ? Number(fxOverrideStr) : null;
+    if (currency !== baseCurrency && fxOverrideStr.trim() !== '') {
+      if (!Number.isFinite(fxOverrideNum) || fxOverrideNum <= 0) {
+        setError(t(lang, 'errFxRate'));
+        return;
+      }
+    }
     const settledBaseMinor = settledBaseStr.trim() ? majorToMinor(settledBaseStr, baseCurrency) : null;
 
     setError('');
@@ -463,8 +478,10 @@ export default function ExpenseModal({
               </button>
               {servicePreset === 'custom' && (
                 <input
+                  id="exp-svc-custom-input"
                   type="number"
-                  step="0.5"
+                  inputMode="decimal"
+                  step="any"
                   className="input input-sm"
                   style={{ width: 92 }}
                   value={customPctStr}
@@ -522,7 +539,9 @@ export default function ExpenseModal({
                     <input
                       id="exp-fx-override"
                       type="number"
-                      step="0.0001"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
                       className="input input-sm num"
                       value={fxOverrideStr}
                       onChange={(e) => setFxOverrideStr(e.target.value)}

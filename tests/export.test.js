@@ -202,4 +202,34 @@ describe('Export utilities', () => {
     expect(csv).toContain('Proxy Payer,Covers');
     expect(csv).toContain('"Helen, Child 1, Child 2"');
   });
+
+  it('normalizes bare PayMe URLs and omits unsafe schemes in WhatsApp summary and JSON import', () => {
+    const bareModel = {
+      ...sampleModel,
+      people: [
+        { id: 'karina', name: 'Karina', order: 1, fpsId: '91234567', paymeUrl: 'payme.hsbc/karina' },
+        { id: 'alice', name: 'Alice', order: 2, fpsId: '', paymeUrl: 'javascript:alert(1)' },
+      ],
+    };
+    const report = buildActivityReport(bareModel);
+    const wa = buildWhatsAppSummary(report, bareModel, { lang: 'zh-HK', includePaymentInfo: true });
+    expect(wa).toContain('PayMe: https://payme.hsbc/karina');
+    expect(wa).not.toContain('javascript:');
+
+    const parsed = parseActivityJson(exportActivityJson(bareModel));
+    expect(parsed.people[0].paymeUrl).toBe('https://payme.hsbc/karina');
+    expect(parsed.people[1].paymeUrl).toBe('');
+
+    const unsafeOnlyModel = {
+      ...sampleModel,
+      people: [
+        { id: 'karina', name: 'Karina', order: 1, fpsId: '', paymeUrl: 'javascript:alert(1)' },
+        { id: 'alice', name: 'Alice', order: 2, fpsId: '', paymeUrl: '' },
+      ],
+    };
+    const unsafeReport = buildActivityReport(unsafeOnlyModel);
+    const unsafeWa = buildWhatsAppSummary(unsafeReport, unsafeOnlyModel, { lang: 'en', includePaymentInfo: true });
+    expect(unsafeWa).not.toContain('Payment Info');
+    expect(unsafeWa).not.toContain('javascript:');
+  });
 });

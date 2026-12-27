@@ -140,10 +140,23 @@ export default function ActivityRoom({
     }
   };
 
+  const availableExpenseDates = useMemo(
+    () => [...new Set((model.expenses || []).map((e) => e.date).filter(Boolean))],
+    [model.expenses],
+  );
+  const activeSelectedDate =
+    selectedDate && availableExpenseDates.includes(selectedDate) ? selectedDate : '';
+
+  useEffect(() => {
+    if (selectedDate && !availableExpenseDates.includes(selectedDate)) {
+      setSelectedDate('');
+    }
+  }, [selectedDate, availableExpenseDates]);
+
   const report = useMemo(() => {
     try {
       return buildActivityReport(model, {
-        expenseDate: selectedDate,
+        expenseDate: activeSelectedDate,
         settlementMode: model.activity.settlementMode,
       });
     } catch {
@@ -152,7 +165,7 @@ export default function ActivityRoom({
         { expenseDate: '', settlementMode: model.activity.settlementMode },
       );
     }
-  }, [model, selectedDate]);
+  }, [model, activeSelectedDate]);
 
   const showToast = (text, undoExpense = null, durationMs = 6000) => {
     if (toast?.timer) clearTimeout(toast.timer);
@@ -486,7 +499,7 @@ export default function ActivityRoom({
             <ExpensesTab
               lang={lang}
               report={report}
-              selectedDate={selectedDate}
+              selectedDate={activeSelectedDate}
               onSelectDate={setSelectedDate}
               onAddExpense={() => runOrPromptIdentity({ type: 'addExpense' })}
               onEditExpense={(exp) => runOrPromptIdentity({ type: 'editExpense', expense: exp })}
