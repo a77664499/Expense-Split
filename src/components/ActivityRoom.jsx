@@ -1,20 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronLeft,
   BarChart3,
+  Copy,
   ReceiptText,
+  RefreshCw,
   Users,
   Share2,
   UserCircle2,
   Plus,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { buildActivityReport } from '../core/calculator.js';
+import { buildRoomHash } from '../sync/crypto.js';
 import {
   addOrUpdateExpense,
   addOrUpdatePerson,
   emptyTrash,
+  encodeSnapshotToHashParam,
+  MAX_SNAPSHOT_PARAM_LEN,
   purgeExpense,
   removeExpense,
   removePerson,
@@ -26,12 +33,16 @@ import {
   toggleTransferSettled,
   updateActivityMeta,
 } from '../sync/docModel.js';
+import { detectInAppBrowser, dismissBanner, isDismissedBanner } from '../sync/envCheck.js';
 import LangToggle from './LangToggle.jsx';
 import ExpensesTab from './ExpensesTab.jsx';
 import ExpenseModal from './ExpenseModal.jsx';
 import ReportTab from './ReportTab.jsx';
 import PeopleFxTab from './PeopleFxTab.jsx';
 import ShareModal from './ShareModal.jsx';
+import SyncStatusModal from './SyncStatusModal.jsx';
+
+const IN_APP_BANNER_KEY = 'splitledger_dismiss_inapp_v1';
 
 export default function ActivityRoom({
   lang,
@@ -51,12 +62,17 @@ export default function ActivityRoom({
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [snapshotCopied, setSnapshotCopied] = useState(false);
+  const [inAppDismissed, setInAppDismissed] = useState(() => isDismissedBanner(IN_APP_BANNER_KEY));
   const [whoamiOpen, setWhoamiOpen] = useState(false);
   const [newSelfName, setNewSelfName] = useState('');
   const [metaEditOpen, setMetaEditOpen] = useState(false);
   const [metaNameDraft, setMetaNameDraft] = useState('');
   const [metaDateDraft, setMetaDateDraft] = useState('');
   const [toast, setToast] = useState(null);
+
+  const inApp = useMemo(() => detectInAppBrowser(), []);
 
   const identityPerson = useMemo(
     () => model.people.find((p) => p.id === identityId) || null,
@@ -122,6 +138,50 @@ export default function ActivityRoom({
   };
 
   const isOfflinePending = syncStatus.connectedRelays === 0 && Boolean(syncStatus.pendingSync);
+
+  useEffect(() => {
+    if (!isOfflinePending) return undefined;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isOfflinePending]);
+
+  const handleBackClick = () => {
+    if (isOfflinePending && !window.confirm(t(lang, 'leaveUnsyncedConfirm'))) {
+      return;
+    }
+    onBackToLobby();
+  };
+
+  const handleQuickCopySnapshot = async () => {
+    const base = `${window.location.origin}${window.location.pathname}`;
+    let urlToCopy = `${base}${buildRoomHash(roomId, secretKey)}`;
+    try {
+      const param = encodeSnapshotToHashParam(doc);
+      if (param.length <= MAX_SNAPSHOT_PARAM_LEN) {
+        urlToCopy = `${base}${buildRoomHash(roomId, secretKey, param)}`;
+      }
+    } catch {
+      // fall back to live url
+    }
+    try {
+      await navigator.clipboard.writeText(urlToCopy);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = urlToCopy;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setSnapshotCopied(true);
+    showToast(t(lang, 'copied'), null, 2000);
+    setTimeout(() => setSnapshotCopied(false), 2000);
+  };
+
   const syncClass =
     syncStatus.connectedRelays > 0
       ? 'synced'
@@ -174,7 +234,7 @@ export default function ActivityRoom({
                 id="btn-back-lobby"
                 type="button"
                 className="header-back-btn"
-                onClick={onBackToLobby}
+                onClick={handleBackClick}
                 aria-label={t(lang, 'backToLobby')}
                 title={t(lang, 'backToLobby')}
               >
@@ -194,7 +254,7 @@ export default function ActivityRoom({
                     id="btn-sync-status"
                     type="button"
                     className={`sync-pill ${syncClass}`}
-                    onClick={onSyncNow}
+                    onClick={() => setSyncModalOpen(true)}
                     title={t(lang, 'syncTapToRetry')}
                   >
                     <span className="sync-dot" />
@@ -268,6 +328,70 @@ export default function ActivityRoom({
 
       <main className="room-main">
         <div className="container">
+          {inApp.isInApp && !inAppDismissed && (
+            <div className="warning-banner" id="room-inapp-banner">
+              <div className="warning-banner-main">
+                <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <div className="warning-banner-desc">
+                    {t(lang, 'inAppBrowserBanner', { app: inApp.appName })}
+                  </div>
+                </div>
+              </div>
+              <div className="warning-banner-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    dismissBanner(IN_APP_BANNER_KEY);
+                    setInAppDismissed(true);
+                  }}
+                >
+                  {t(lang, 'dismiss')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isOfflinePending ? (
+            <div className="warning-banner" id="banner-unsynced-warning" role="status">
+              <div className="warning-banner-main">
+                <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <div className="warning-banner-title">{t(lang, 'pendingBannerTitle')}</div>
+                  <div className="warning-banner-desc">{t(lang, 'pendingBannerDesc')}</div>
+                </div>
+              </div>
+              <div className="warning-banner-actions">
+                <button
+                  id="btn-banner-retry-sync"
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={onSyncNow}
+                >
+                  <RefreshCw size={14} />
+                  {t(lang, 'retrySyncBtn')}
+                </button>
+                <button
+                  id="btn-banner-copy-snapshot"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleQuickCopySnapshot}
+                >
+                  <Copy size={14} />
+                  {snapshotCopied ? t(lang, 'copied') : t(lang, 'copySnapshotQuickBtn')}
+                </button>
+              </div>
+            </div>
+          ) : syncStatus.browserOnline === false ? (
+            <div className="info-banner" id="banner-offline-calm" role="status">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <WifiOff size={15} style={{ flexShrink: 0 }} />
+                <span>{t(lang, 'offlineCalmBanner')}</span>
+              </span>
+            </div>
+          ) : null}
+
           {model.activity.isDemo && (
             <div className="info-banner">
               <span>{t(lang, 'demoBanner')}</span>
@@ -399,6 +523,18 @@ export default function ActivityRoom({
           doc={doc}
           activityName={model.activity.name}
           onClose={() => setShareModalOpen(false)}
+        />
+      )}
+
+      {/* Sync Status Health Modal */}
+      {syncModalOpen && (
+        <SyncStatusModal
+          lang={lang}
+          syncStatus={syncStatus}
+          onSyncNow={onSyncNow}
+          onCopySnapshot={handleQuickCopySnapshot}
+          snapshotCopied={snapshotCopied}
+          onClose={() => setSyncModalOpen(false)}
         />
       )}
 

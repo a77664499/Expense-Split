@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Plus,
   Sparkles,
   Upload,
@@ -15,7 +16,10 @@ import {
 import { t } from '../i18n/translations.js';
 import { CURRENCY_LIST, getCurrencyMeta } from '../core/currencies.js';
 import { parseActivityJson } from '../core/export.js';
+import { detectInAppBrowser, dismissBanner, isDismissedBanner } from '../sync/envCheck.js';
 import LangToggle from './LangToggle.jsx';
+
+const IN_APP_BANNER_KEY = 'splitledger_dismiss_inapp_v1';
 
 export default function Lobby({
   lang,
@@ -36,7 +40,14 @@ export default function Lobby({
   const [myName, setMyName] = useState('');
   const [error, setError] = useState('');
   const [importError, setImportError] = useState('');
+  const [inAppDismissed, setInAppDismissed] = useState(() => isDismissedBanner(IN_APP_BANNER_KEY));
   const fileInputRef = useRef(null);
+
+  const inApp = useMemo(() => detectInAppBrowser(), []);
+  const unsyncedCount = useMemo(
+    () => savedActivities.filter((item) => Boolean(item.pendingSync)).length,
+    [savedActivities],
+  );
 
   const addDraftMembers = (rawText) => {
     const parts = rawText
@@ -196,6 +207,44 @@ export default function Lobby({
 
       <main className="lobby-body">
         <div className="container">
+          {inApp.isInApp && !inAppDismissed && (
+            <div className="warning-banner" id="lobby-inapp-banner">
+              <div className="warning-banner-main">
+                <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <div className="warning-banner-desc">
+                    {t(lang, 'inAppBrowserBanner', { app: inApp.appName })}
+                  </div>
+                </div>
+              </div>
+              <div className="warning-banner-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    dismissBanner(IN_APP_BANNER_KEY);
+                    setInAppDismissed(true);
+                  }}
+                >
+                  {t(lang, 'dismiss')}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {unsyncedCount > 0 && (
+            <div className="warning-banner" id="lobby-unsynced-banner">
+              <div className="warning-banner-main">
+                <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <div className="warning-banner-title">
+                    {t(lang, 'lobbyUnsyncedBanner', { n: unsyncedCount })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {importError && (
             <div className="error-box" style={{ marginBottom: 16 }}>
               {importError}
@@ -230,7 +279,18 @@ export default function Lobby({
                 >
                   <div className="activity-card-top">
                     <h3 className="activity-card-title">{item.name}</h3>
-                    <span className="badge badge-ice">{item.baseCurrency || 'HKD'}</span>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
+                      {item.pendingSync ? (
+                        <span className="badge badge-amber" data-sync-badge="unsynced">
+                          {t(lang, 'lobbyUnsyncedBadge')}
+                        </span>
+                      ) : item.lastSyncedAt ? (
+                        <span className="badge badge-mint" data-sync-badge="synced">
+                          {t(lang, 'lobbySyncedBadge')}
+                        </span>
+                      ) : null}
+                      <span className="badge badge-ice">{item.baseCurrency || 'HKD'}</span>
+                    </div>
                   </div>
                   <div className="activity-card-meta">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>

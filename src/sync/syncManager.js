@@ -3,7 +3,14 @@ import { IndexeddbPersistence } from 'y-indexeddb';
 import { deflateSync, inflateSync } from 'fflate';
 import { finalizeEvent, verifyEvent } from 'nostr-tools/pure';
 import { deriveRoomCrypto, encryptBytes, decryptBytes } from './crypto.js';
-import { applySnapshotFromHashParam, getOrCreateDeviceId, readModelFromDoc } from './docModel.js';
+import {
+  applySnapshotFromHashParam,
+  getOrCreateDeviceId,
+  loadRoomSyncMeta,
+  readModelFromDoc,
+  saveRoomSyncMeta,
+  updateActivityIndexSyncState,
+} from './docModel.js';
 
 export const DEFAULT_RELAYS = [
   'wss://relay.damus.io',
@@ -35,22 +42,70 @@ export class RoomSyncManager {
     this.publishTimer = null;
     this.hasPublishedInitial = false;
 
+    const savedMeta = loadRoomSyncMeta(roomId);
+    const isBrowserOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+
     this.status = {
       connectedRelays: 0,
       totalRelays: DEFAULT_RELAYS.length,
-      phase: 'connecting',
-      lastSyncedAt: null,
-      pendingSync: false,
+      phase: isBrowserOnline ? 'connecting' : 'offline',
+      lastSyncedAt: savedMeta.lastSyncedAt,
+      pendingSync: savedMeta.pendingSync,
+      indexedDbReady: true,
+      browserOnline: isBrowserOnline,
+      relayDetails: DEFAULT_RELAYS.map((url) => ({
+        url,
+        host: url.replace(/^wss?:\/\//, ''),
+        state: 'closed',
+      })),
     };
 
     this._handleDocUpdate = this._handleDocUpdate.bind(this);
     this._handleBroadcastMessage = this._handleBroadcastMessage.bind(this);
+    this._handleOnline = this._handleOnline.bind(this);
+    this._handleOffline = this._handleOffline.bind(this);
+    this._handleVisibilityChange = this._handleVisibilityChange.bind(this);
+  }
+
+  _buildRelayDetails() {
+    return DEFAULT_RELAYS.map((url) => {
+      const ws = this.sockets.get(url);
+      let state = 'closed';
+      if (ws) {
+        if (ws.readyState === WebSocket.OPEN) state = 'open';
+        else if (ws.readyState === WebSocket.CONNECTING) state = 'connecting';
+      }
+      return {
+        url,
+        host: url.replace(/^wss?:\/\//, ''),
+        state,
+      };
+    });
+  }
+
+  _handleOnline() {
+    if (this.destroyed) return;
+    this._updateStatus({ browserOnline: true });
+    this.syncNow();
+  }
+
+  _handleOffline() {
+    if (this.destroyed) return;
+    this._updateStatus({ browserOnline: false, phase: 'offline', relayDetails: this._buildRelayDetails() });
+  }
+
+  _handleVisibilityChange() {
+    if (this.destroyed) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      this.syncNow();
+    }
   }
 
   async init() {
     this.doc.on('update', this._handleDocUpdate);
 
     // 1. Offline IndexedDB persistence
+    let indexedDbReady = false;
     try {
       if (typeof indexedDB !== 'undefined') {
         this.persistence = new IndexeddbPersistence(`splitledger-room-${this.roomId}`, this.doc);
@@ -61,12 +116,14 @@ export class RoomSyncManager {
             resolve();
           });
         });
+        indexedDbReady = true;
       }
     } catch {
-      // IndexedDB unavailable (e.g., restricted private mode)
+      indexedDbReady = false;
     }
 
     if (this.destroyed) return;
+    this._updateStatus({ indexedDbReady });
 
     // 2. Apply snapshot parameter immediately if present
     if (this.snapshotParam) {
@@ -90,11 +147,20 @@ export class RoomSyncManager {
       // Ignore if BroadcastChannel unsupported
     }
 
-    // 4. Derive room-scoped E2EE & Nostr keys and connect public relays
+    // 4. Lifecycle listeners to auto-check sync on reconnect / foreground return
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this._handleOnline);
+      window.addEventListener('offline', this._handleOffline);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._handleVisibilityChange);
+    }
+
+    // 5. Derive room-scoped E2EE & Nostr keys and connect public relays
     try {
       this.crypto = await deriveRoomCrypto(this.roomId, this.secretKey);
     } catch {
-      this._updateStatus({ phase: 'offline' });
+      this._updateStatus({ phase: 'offline', relayDetails: this._buildRelayDetails() });
       return;
     }
 
@@ -109,7 +175,17 @@ export class RoomSyncManager {
 
   _updateStatus(patch) {
     if (this.destroyed) return;
+    const prevPending = this.status.pendingSync;
+    const prevSynced = this.status.lastSyncedAt;
     this.status = { ...this.status, ...patch };
+    if (this.status.pendingSync !== prevPending || this.status.lastSyncedAt !== prevSynced) {
+      const meta = {
+        pendingSync: this.status.pendingSync,
+        lastSyncedAt: this.status.lastSyncedAt,
+      };
+      saveRoomSyncMeta(this.roomId, meta);
+      updateActivityIndexSyncState(this.roomId, meta);
+    }
     if (this.onSyncStatusChange) {
       this.onSyncStatusChange({ ...this.status });
     }
@@ -174,6 +250,7 @@ export class RoomSyncManager {
     this._updateStatus({
       connectedRelays: openCount,
       phase: openCount > 0 ? 'synced' : 'offline',
+      relayDetails: this._buildRelayDetails(),
     });
   }
 
@@ -344,8 +421,28 @@ export class RoomSyncManager {
   }
 
   async syncNow() {
-    this._updateStatus({ phase: 'connecting' });
+    this._updateStatus({ phase: 'connecting', relayDetails: this._buildRelayDetails() });
     this._connectAllRelays();
+    if (this.crypto) {
+      const subId = `sl-${this.crypto.roomTag.slice(0, 10)}`;
+      const reqPayload = JSON.stringify([
+        'REQ',
+        subId,
+        {
+          kinds: [30078],
+          authors: [this.crypto.nostrPubKey],
+        },
+      ]);
+      for (const ws of this.sockets.values()) {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(reqPayload);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
     await this.publishCurrentState();
     this._refreshConnectionCount();
   }
@@ -355,6 +452,13 @@ export class RoomSyncManager {
     if (this.publishTimer) clearTimeout(this.publishTimer);
     for (const timer of this.retryTimers.values()) clearTimeout(timer);
     this.retryTimers.clear();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this._handleOnline);
+      window.removeEventListener('offline', this._handleOffline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._handleVisibilityChange);
+    }
     for (const ws of this.sockets.values()) {
       try {
         ws.close();

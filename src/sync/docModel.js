@@ -602,6 +602,42 @@ export function setRememberedIdentity(roomId, personId) {
   }
 }
 
+const SYNC_META_PREFIX = 'splitledger_sync_v1_';
+
+export function loadRoomSyncMeta(roomId) {
+  try {
+    const raw = window.localStorage.getItem(SYNC_META_PREFIX + roomId);
+    if (!raw) return { pendingSync: false, lastSyncedAt: null };
+    const parsed = JSON.parse(raw);
+    return {
+      pendingSync: Boolean(parsed?.pendingSync),
+      lastSyncedAt: typeof parsed?.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null,
+    };
+  } catch {
+    return { pendingSync: false, lastSyncedAt: null };
+  }
+}
+
+export function saveRoomSyncMeta(roomId, meta) {
+  try {
+    const next = {
+      pendingSync: Boolean(meta?.pendingSync),
+      lastSyncedAt: typeof meta?.lastSyncedAt === 'string' ? meta.lastSyncedAt : null,
+    };
+    window.localStorage.setItem(SYNC_META_PREFIX + roomId, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearRoomSyncMeta(roomId) {
+  try {
+    window.localStorage.removeItem(SYNC_META_PREFIX + roomId);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadActivityIndex() {
   try {
     const raw = window.localStorage.getItem(INDEX_KEY);
@@ -614,12 +650,46 @@ export function loadActivityIndex() {
 
 export function upsertActivityIndex(entry) {
   try {
-    const list = loadActivityIndex().filter((item) => item.roomId !== entry.roomId);
+    const currentList = loadActivityIndex();
+    const existing = currentList.find((item) => item.roomId === entry.roomId);
+    const syncMeta = loadRoomSyncMeta(entry.roomId);
+    const list = currentList.filter((item) => item.roomId !== entry.roomId);
     list.unshift({
       ...entry,
+      pendingSync: entry.pendingSync !== undefined
+        ? Boolean(entry.pendingSync)
+        : existing?.pendingSync !== undefined
+          ? Boolean(existing.pendingSync)
+          : syncMeta.pendingSync,
+      lastSyncedAt: entry.lastSyncedAt !== undefined
+        ? entry.lastSyncedAt
+        : existing?.lastSyncedAt !== undefined
+          ? existing.lastSyncedAt
+          : syncMeta.lastSyncedAt,
       updatedAt: new Date().toISOString(),
     });
     window.localStorage.setItem(INDEX_KEY, JSON.stringify(list.slice(0, 50)));
+  } catch {
+    // ignore
+  }
+}
+
+export function updateActivityIndexSyncState(roomId, { pendingSync, lastSyncedAt }) {
+  try {
+    const list = loadActivityIndex();
+    let changed = false;
+    const next = list.map((item) => {
+      if (item.roomId !== roomId) return item;
+      changed = true;
+      return {
+        ...item,
+        pendingSync: Boolean(pendingSync),
+        lastSyncedAt: lastSyncedAt !== undefined ? lastSyncedAt : (item.lastSyncedAt || null),
+      };
+    });
+    if (changed) {
+      window.localStorage.setItem(INDEX_KEY, JSON.stringify(next));
+    }
   } catch {
     // ignore
   }
@@ -629,6 +699,7 @@ export function removeFromActivityIndex(roomId) {
   try {
     const list = loadActivityIndex().filter((item) => item.roomId !== roomId);
     window.localStorage.setItem(INDEX_KEY, JSON.stringify(list));
+    clearRoomSyncMeta(roomId);
   } catch {
     // ignore
   }

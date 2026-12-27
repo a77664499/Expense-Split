@@ -7,18 +7,25 @@ import {
   generateRoomCredentials,
 } from '../src/sync/crypto.js';
 import { calculateBalances } from '../src/core/calculator.js';
+import { detectInAppBrowser } from '../src/sync/envCheck.js';
 import {
   addOrUpdateExpense,
   applySnapshotFromHashParam,
+  clearRoomSyncMeta,
   createActivityDoc,
   emptyTrash,
   encodeSnapshotToHashParam,
   initializeActivityMeta,
+  loadActivityIndex,
+  loadRoomSyncMeta,
   purgeExpense,
   readModelFromDoc,
   removeExpense,
   restoreExpense,
+  saveRoomSyncMeta,
   setFxRate,
+  updateActivityIndexSyncState,
+  upsertActivityIndex,
 } from '../src/sync/docModel.js';
 
 describe('E2EE crypto & deterministic key derivation', () => {
@@ -216,5 +223,52 @@ describe('Soft-delete Trash (restore, purge, emptyTrash, CRDT convergence)', () 
     Y.applyUpdate(docA, Y.encodeStateAsUpdate(docB), 'remote');
     expect(readModelFromDoc(docA).expenses.map((e) => e.id).sort()).toEqual(['exp_1', 'exp_2']);
     expect(readModelFromDoc(docA).deletedExpenses).toHaveLength(0);
+  });
+});
+
+describe('Environment detection & persistent room sync metadata', () => {
+  it('detects common Hong Kong in-app browsers accurately', () => {
+    expect(detectInAppBrowser('Mozilla/5.0 WhatsApp/2.24.1')).toEqual({ isInApp: true, appName: 'WhatsApp' });
+    expect(detectInAppBrowser('Mozilla/5.0 MicroMessenger/8.0.40')).toEqual({ isInApp: true, appName: 'WeChat' });
+    expect(detectInAppBrowser('Mozilla/5.0 Instagram 300.0')).toEqual({ isInApp: true, appName: 'Instagram' });
+    expect(detectInAppBrowser('Mozilla/5.0 [FBAN/FBIOS;FBAV/440.0]')).toEqual({ isInApp: true, appName: 'Facebook' });
+    expect(detectInAppBrowser('Mozilla/5.0 Line/14.1.0')).toEqual({ isInApp: true, appName: 'LINE' });
+    expect(detectInAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari/604.1')).toEqual({ isInApp: false, appName: '' });
+    expect(detectInAppBrowser('Mozilla/5.0 Chrome/130.0.0.0')).toEqual({ isInApp: false, appName: '' });
+  });
+
+  it('persists pendingSync/lastSyncedAt and keeps activity index sync badges intact', () => {
+    const store = new Map();
+    const prevWindow = globalThis.window;
+    globalThis.window = {
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      },
+    };
+    try {
+      saveRoomSyncMeta('r1', { pendingSync: true, lastSyncedAt: null });
+      expect(loadRoomSyncMeta('r1')).toEqual({ pendingSync: true, lastSyncedAt: null });
+
+      upsertActivityIndex({ roomId: 'r1', secretKey: 'k1', name: 'Dinner', baseCurrency: 'HKD', peopleCount: 4, expenseCount: 2 });
+      expect(loadActivityIndex()[0].pendingSync).toBe(true);
+
+      updateActivityIndexSyncState('r1', { pendingSync: false, lastSyncedAt: '2026-12-27T05:00:00.000Z' });
+      saveRoomSyncMeta('r1', { pendingSync: false, lastSyncedAt: '2026-12-27T05:00:00.000Z' });
+      expect(loadActivityIndex()[0].pendingSync).toBe(false);
+      expect(loadActivityIndex()[0].lastSyncedAt).toBe('2026-12-27T05:00:00.000Z');
+
+      // Re-upserting metadata without passing sync fields must preserve existing sync state
+      upsertActivityIndex({ roomId: 'r1', secretKey: 'k1', name: 'Dinner Updated', baseCurrency: 'HKD', peopleCount: 5, expenseCount: 3 });
+      expect(loadActivityIndex()[0].pendingSync).toBe(false);
+      expect(loadActivityIndex()[0].lastSyncedAt).toBe('2026-12-27T05:00:00.000Z');
+
+      clearRoomSyncMeta('r1');
+      expect(loadRoomSyncMeta('r1')).toEqual({ pendingSync: false, lastSyncedAt: null });
+    } finally {
+      if (prevWindow === undefined) delete globalThis.window;
+      else globalThis.window = prevWindow;
+    }
   });
 });

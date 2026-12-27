@@ -26,6 +26,10 @@ export default function App() {
     totalRelays: 4,
     phase: 'connecting',
     lastSyncedAt: null,
+    pendingSync: false,
+    indexedDbReady: true,
+    browserOnline: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+    relayDetails: [],
   });
   const [identityId, setIdentityId] = useState('');
   const managerRef = useRef(null);
