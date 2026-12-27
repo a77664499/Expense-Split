@@ -204,7 +204,7 @@ export function PinSettingsModal({
       <div className="modal-panel" id="pin-settings-modal" role="dialog" aria-modal="true">
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Lock size={18} style={{ color: 'var(--navy-900)' }} />
+            <Lock size={18} style={{ color: '#FFFFFF', flexShrink: 0 }} />
             <h2>{t(lang, 'pinSettingsTitle')}</h2>
           </div>
           <button
