@@ -1,0 +1,57 @@
+:root {
+  /* Core Palette — Elevated Activity Report Theme */
+  --navy-950: #0f2337;
+  --navy-900: #17324d;
+  --navy-800: #1f4163;
+  --navy-700: #2b547c;
+
+  --ice-200: #c3daf0;
+  --ice-100: #dceaf7;
+  --ice-50: #eef5fb;
+
+  --mint-600: #1f7a4d;
+  --mint-700: #185c3b;
+  --mint-200: #b8e4c7;
+  --mint-100: #ddf3e4;
+  --mint-50: #eef9f2;
+
+  --amber-700: #8a5308;
+  --amber-100: #fef1d8;
+
+  --danger-700: #9f291d;
+  --danger-600: #c0392b;
+  --danger-100: #fae3e0;
+  --danger-50: #fdf0ee;
+
+  --canvas: #f4f6f9;
+  --surface: #ffffff;
+  --surface-subtle: #f8fafc;
+  --border: #d5dfe8;
+  --border-strong: #b9c8d6;
+
+  --ink-900: #17212b;
+  --ink-700: #334354;
+  --ink-600: #526375;
+  --ink-400: #8192a3;
+
+  /* Typography */
+  --font-sans: 'Plus Jakarta Sans', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, 'PingFang HK', 'Microsoft JhengHei', sans-serif;
+
+  /* Spacing & Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgba(23, 50, 77, 0.05);
+  --shadow-sm: 0 2px 8px rgba(23, 50, 77, 0.06), 0 1px 2px rgba(23, 50, 77, 0.04);
+  --shadow-md: 0 8px 24px rgba(23, 50, 77, 0.09), 0 2px 6px rgba(23, 50, 77, 0.04);
+  --shadow-lg: 0 20px 50px rgba(15, 35, 55, 0.18), 0 4px 12px rgba(15, 35, 55, 0.08);
+
+  /* Layout */
+  --max-width: 1080px;
+  --header-h: 64px;
+  --bottom-nav-h: 64px;
+}

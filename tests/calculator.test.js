@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyServiceCharge,
+  buildActivityReport,
+  calculateBalances,
+  generateCoordinatorTransfers,
+  generateDirectMinimalTransfers,
+  resolveExpenseBaseMinor,
+  splitExpense,
+  suggestCoordinator,
+  validateProxyRules,
+} from '../src/core/calculator.js';
+
+describe('Calculator — exact user 20261118 DINNER dataset', () => {
+  const model = {
+    activity: {
+      id: 'act_20261118',
+      name: '20261118 DINNER',
+      date: '2026-11-18',
+      baseCurrency: 'HKD',
+      coordinatorPersonId: 'karina',
+      settlementMode: 'coordinator',
+    },
+    people: [
+      { id: 'alice', name: 'Alice', order: 1 },
+      { id: 'mandy', name: 'Mandy', order: 2 },
+      { id: 'karan', name: 'Karan', order: 3 },
+      { id: 'lisa', name: 'Lisa', order: 4 },
+      { id: 'karina', name: 'Karina', order: 5 },
+      { id: 'george', name: 'George', order: 6 },
+      { id: 'mamta', name: 'Mamta', order: 7 },
+      { id: 'stephen', name: 'Stephen', order: 8 },
+    ],
+    expenses: [
+      {
+        id: 'taxiA',
+        date: '2026-11-18',
+        description: 'Taxi A - From DB To TST',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 20000,
+        payerId: 'alice',
+        participantIds: ['alice', 'karan', 'stephen'],
+      },
+      {
+        id: 'taxiB',
+        date: '2026-11-18',
+        description: 'Taxi B - From DB To TST',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 20000,
+        payerId: 'karina',
+        participantIds: ['mandy', 'lisa', 'karina', 'mamta'],
+      },
+      {
+        id: 'dinner',
+        date: '2026-11-18',
+        description: 'Dinner',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 303800,
+        payerId: 'karina',
+        participantIds: ['alice', 'mandy', 'karan', 'lisa', 'karina', 'george', 'mamta'],
+      },
+      {
+        id: 'taxiBack',
+        date: '2026-11-18',
+        description: 'Taxi - Back to DB',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 20000,
+        payerId: 'alice',
+        participantIds: ['karan', 'lisa', 'mamta', 'alice'],
+      },
+    ],
+    proxyRules: [{ coveredPersonId: 'george', proxyPayerId: 'karina' }],
+    fxRates: {},
+  };
+
+  it('reconciles Alice, George, and Karina exactly matching Google Sheet report', () => {
+    const result = calculateBalances(model);
+    const byId = Object.fromEntries(result.balances.map((b) => [b.personId, b]));
+
+    expect(result.totalBaseMinor).toBe(363800);
+    // Alice: 66.67 (Taxi A payer gets +1c remainder) + 434.00 (Dinner) + 50.00 (Taxi Back) = 550.67
+    expect(byId.alice.originalShareMinor).toBe(55067);
+    expect(byId.alice.paidMinor).toBe(40000);
+    expect(byId.alice.netMinor).toBe(-15067);
+
+    // George covered by Karina
+    expect(byId.george.originalShareMinor).toBe(43400);
+    expect(byId.george.finalResponsibilityMinor).toBe(0);
+    expect(byId.george.netMinor).toBe(0);
+    expect(byId.george.proxyPayerId).toBe('karina');
+
+    // Karina: 50.00 + 434.00 + George's 434.00 = 918.00
+    expect(byId.karina.finalResponsibilityMinor).toBe(91800);
+    expect(byId.karina.paidMinor).toBe(323800);
+    expect(byId.karina.netMinor).toBe(232000);
+
+    // Coordinator suggestion & reconciliation
+    expect(suggestCoordinator(result.balances)).toBe('karina');
+    const settlement = generateCoordinatorTransfers(result.balances, 'karina');
+    expect(settlement.differenceMinor).toBe(0);
+    expect(settlement.collectedMinor).toBe(232000);
+    expect(settlement.paidOutMinor).toBe(0);
+  });
+
+  it('produces valid direct minimal transfers summing to zero residual', () => {
+    const report = buildActivityReport(model, { settlementMode: 'direct' });
+    expect(report.summary.reconciled).toBe(true);
+    expect(report.transferRows.length).toBeLessThanOrEqual(model.people.length - 1);
+  });
+});
+
+describe('Calculator — multi-currency, service charge, and overrides', () => {
+  it('converts RMB -> HKD using activity FX rate', () => {
+    const res = resolveExpenseBaseMinor(
+      { originalCurrency: 'RMB', originalAmountMinor: 10000, serviceChargeBps: 0 },
+      'HKD',
+      { RMB: 1.08 },
+    );
+    expect(res.baseAmountMinor).toBe(10800);
+    expect(res.effectiveRate).toBe(1.08);
+  });
+
+  it('converts JPY (0 decimals) -> HKD (2 decimals)', () => {
+    const res = resolveExpenseBaseMinor(
+      { originalCurrency: 'JPY', originalAmountMinor: 3200, serviceChargeBps: 0 },
+      'HKD',
+      { JPY: 0.051 },
+    );
+    expect(res.baseAmountMinor).toBe(16320); // HKD 163.20
+  });
+
+  it('applies +10% service charge and -10% discount', () => {
+    expect(applyServiceCharge(10000, 1000)).toBe(11000);
+    expect(applyServiceCharge(10000, -1000)).toBe(9000);
+  });
+
+  it('prefers settledBaseMinor card charge override over FX rate', () => {
+    const res = resolveExpenseBaseMinor(
+      {
+        originalCurrency: 'RMB',
+        originalAmountMinor: 79600,
+        settledBaseMinor: 86800,
+        fxRateOverride: 1.2,
+      },
+      'HKD',
+      { RMB: 1.08 },
+    );
+    expect(res.baseAmountMinor).toBe(86800);
+    expect(res.overrideType).toBe('settled');
+    expect(res.usedOverride).toBe(true);
+  });
+
+  it('uses per-expense fxRateOverride when no settledBaseMinor is set', () => {
+    const res = resolveExpenseBaseMinor(
+      { originalCurrency: 'RMB', originalAmountMinor: 10000, fxRateOverride: 1.1 },
+      'HKD',
+      { RMB: 1.08 },
+    );
+    expect(res.baseAmountMinor).toBe(11000);
+    expect(res.overrideType).toBe('fx');
+  });
+});
+
+describe('Calculator — splitting modes & proxy validation', () => {
+  it('handles equal split remainder prioritizing payer', () => {
+    const shares = splitExpense(100, ['a', 'b', 'c'], 'b');
+    expect(shares.find((s) => s.personId === 'b').shareMinor).toBe(34);
+    expect(shares.find((s) => s.personId === 'a').shareMinor).toBe(33);
+    expect(shares.find((s) => s.personId === 'c').shareMinor).toBe(33);
+  });
+
+  it('handles weighted split with largest remainder reconciliation', () => {
+    const shares = splitExpense(1000, ['a', 'b', 'c'], 'a', {
+      splitMode: 'weights',
+      weights: { a: 2, b: 1, c: 1 },
+    });
+    expect(shares.reduce((sum, s) => sum + s.shareMinor, 0)).toBe(1000);
+    expect(shares.find((s) => s.personId === 'a').shareMinor).toBe(500);
+    expect(shares.find((s) => s.personId === 'b').shareMinor).toBe(250);
+  });
+
+  it('scales exact shares proportionally when converted from foreign currency', () => {
+    const shares = splitExpense(10800, ['a', 'b'], 'a', {
+      splitMode: 'exact',
+      exactSharesMinor: { a: 7000, b: 3000 }, // RMB 70 + 30 = RMB 100 -> HKD 108
+    });
+    expect(shares.find((s) => s.personId === 'a').shareMinor).toBe(7560);
+    expect(shares.find((s) => s.personId === 'b').shareMinor).toBe(3240);
+  });
+
+  it('supports proxy chains and rejects cycles', () => {
+    const people = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    expect(() =>
+      validateProxyRules(people, [
+        { coveredPersonId: 'a', proxyPayerId: 'b' },
+        { coveredPersonId: 'b', proxyPayerId: 'c' },
+      ]),
+    ).not.toThrow();
+
+    expect(() =>
+      validateProxyRules(people, [
+        { coveredPersonId: 'a', proxyPayerId: 'b' },
+        { coveredPersonId: 'b', proxyPayerId: 'a' },
+      ]),
+    ).toThrow(/cycle/i);
+  });
+
+  it('matches exact opposing pairs first in direct minimal transfers', () => {
+    const balances = [
+      { personId: 'd1', netMinor: -1000 },
+      { personId: 'd2', netMinor: -500 },
+      { personId: 'c1', netMinor: 1000 },
+      { personId: 'c2', netMinor: 500 },
+    ];
+    const result = generateDirectMinimalTransfers(balances);
+    expect(result.transfers).toHaveLength(2);
+    expect(result.totalMovedMinor).toBe(1500);
+  });
+});

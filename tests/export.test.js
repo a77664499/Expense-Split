@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { buildActivityReport } from '../src/core/calculator.js';
+import {
+  buildReportCsv,
+  buildWhatsAppSummary,
+  exportActivityJson,
+  parseActivityJson,
+} from '../src/core/export.js';
+
+const sampleModel = {
+  activity: {
+    id: 'act_exp',
+    name: 'Hotpot, "Friends" & Drinks',
+    date: '2026-12-26',
+    baseCurrency: 'HKD',
+    coordinatorPersonId: 'karina',
+    settlementMode: 'coordinator',
+  },
+  people: [
+    { id: 'karina', name: 'Karina', order: 1, fpsId: '91234567', paymeUrl: 'https://payme.hsbc/karina' },
+    { id: 'alice', name: 'Alice', order: 2, fpsId: '', paymeUrl: '' },
+  ],
+  expenses: [
+    {
+      id: 'e1',
+      date: '2026-12-26',
+      description: 'Hotpot, Beef & Veg',
+      originalCurrency: 'RMB',
+      originalAmountMinor: 50000,
+      serviceChargeBps: 1000,
+      payerId: 'karina',
+      participantIds: ['karina', 'alice'],
+      splitMode: 'equal',
+    },
+  ],
+  proxyRules: [],
+  fxRates: { RMB: 1.08 },
+  settledTransfers: {},
+};
+
+describe('Export utilities', () => {
+  it('builds bilingual WhatsApp summaries with FPS/PayMe payment info', () => {
+    const report = buildActivityReport(sampleModel);
+    const zh = buildWhatsAppSummary(report, sampleModel, {
+      lang: 'zh-HK',
+      shareUrl: 'https://example.com/#r=1&k=2',
+      includePaymentInfo: true,
+    });
+    expect(zh).toContain('夾數結算');
+    expect(zh).toContain('Alice → Karina');
+    expect(zh).toContain('FPS: 91234567');
+    expect(zh).toContain('PayMe: https://payme.hsbc/karina');
+
+    const en = buildWhatsAppSummary(report, sampleModel, {
+      lang: 'en',
+      includePaymentInfo: false,
+    });
+    expect(en).toContain('Expense Settlement');
+    expect(en).not.toContain('FPS: 91234567');
+  });
+
+  it('builds UTF-8 BOM CSV with proper RFC-4180 quote escaping', () => {
+    const report = buildActivityReport(sampleModel);
+    const csv = buildReportCsv(report, sampleModel);
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    expect(csv).toContain('"Hotpot, ""Friends"" & Drinks"');
+    expect(csv).toContain('"Hotpot, Beef & Veg"');
+    expect(csv).toContain('RMB');
+    expect(csv).toContain('594.00'); // 500 * 1.1 * 1.08
+  });
+
+  it('roundtrips JSON backup export and parse', () => {
+    const json = exportActivityJson(sampleModel);
+    const parsed = parseActivityJson(json);
+    expect(parsed.activity.name).toBe(sampleModel.activity.name);
+    expect(parsed.people).toHaveLength(2);
+    expect(parsed.expenses).toHaveLength(1);
+  });
+});

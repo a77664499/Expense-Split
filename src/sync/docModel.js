@@ -1,0 +1,562 @@
+import * as Y from 'yjs';
+import { deflateSync, inflateSync } from 'fflate';
+import { getDefaultRatesForBase } from '../core/currencies.js';
+import { bytesToBase64Url, base64UrlToBytes } from './crypto.js';
+
+const INDEX_KEY = 'splitledger_index_v1';
+const DEVICE_KEY = 'splitledger_device_id_v1';
+const IDENTITY_KEY_PREFIX = 'splitledger_me_v1_';
+const MAX_AUDIT_ENTRIES = 80;
+
+export function makeId(prefix = 'id') {
+  const rand = new Uint8Array(8);
+  globalThis.crypto.getRandomValues(rand);
+  let hex = '';
+  for (let i = 0; i < rand.length; i += 1) hex += rand[i].toString(16).padStart(2, '0');
+  return `${prefix}_${hex}`;
+}
+
+export function createActivityDoc() {
+  return new Y.Doc();
+}
+
+export function getMaps(doc) {
+  return {
+    meta: doc.getMap('meta'),
+    people: doc.getMap('people'),
+    expenses: doc.getMap('expenses'),
+    proxies: doc.getMap('proxies'),
+    fxRates: doc.getMap('fxRates'),
+    settledTransfers: doc.getMap('settledTransfers'),
+    auditLog: doc.getArray('auditLog'),
+  };
+}
+
+export function mutateDoc(doc, fn, origin = 'local') {
+  doc.transact(() => {
+    fn(getMaps(doc));
+  }, origin);
+}
+
+export function initializeActivityMeta(doc, { id, name, date, baseCurrency = 'HKD', settlementMode = 'coordinator', initialMembers = [], isDemo = false }) {
+  const now = new Date().toISOString();
+  const base = String(baseCurrency || 'HKD').toUpperCase();
+  const defaultRates = getDefaultRatesForBase(base);
+
+  mutateDoc(doc, ({ meta, people, fxRates, auditLog }) => {
+    meta.set('id', id);
+    meta.set('name', name);
+    meta.set('date', date);
+    meta.set('baseCurrency', base);
+    meta.set('coordinatorPersonId', '');
+    meta.set('settlementMode', settlementMode);
+    meta.set('isDemo', Boolean(isDemo));
+    meta.set('createdAt', now);
+    meta.set('updatedAt', now);
+
+    for (const [code, rate] of Object.entries(defaultRates)) {
+      fxRates.set(code, rate);
+    }
+
+    initialMembers.forEach((member, idx) => {
+      const cleanName = typeof member === 'string' ? member.trim() : String(member.name || '').trim();
+      if (!cleanName) return;
+      const personId = typeof member === 'object' && member.id ? member.id : makeId('person');
+      people.set(personId, {
+        id: personId,
+        name: cleanName,
+        order: idx + 1,
+        fpsId: (typeof member === 'object' && member.fpsId) || '',
+        paymeUrl: (typeof member === 'object' && member.paymeUrl) || '',
+        createdAt: now,
+      });
+    });
+
+    auditLog.push([
+      {
+        id: makeId('aud'),
+        ts: now,
+        actor: 'system',
+        action: 'CREATE_ACTIVITY',
+        detail: name,
+      },
+    ]);
+  });
+}
+
+export function readModelFromDoc(doc) {
+  const { meta, people, expenses, proxies, fxRates, settledTransfers, auditLog } = getMaps(doc);
+  const baseCurrency = String(meta.get('baseCurrency') || 'HKD').toUpperCase();
+  const defaultRates = getDefaultRatesForBase(baseCurrency);
+
+  const fxObj = { ...defaultRates };
+  fxRates.forEach((val, key) => {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) {
+      fxObj[String(key).toUpperCase()] = num;
+    }
+  });
+  fxObj[baseCurrency] = 1;
+
+  const peopleList = [];
+  people.forEach((val) => {
+    if (val && typeof val === 'object' && val.id) {
+      peopleList.push({ ...val });
+    }
+  });
+  peopleList.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
+  const expenseList = [];
+  expenses.forEach((val) => {
+    if (val && typeof val === 'object' && val.id) {
+      expenseList.push({
+        ...val,
+        participantIds: Array.isArray(val.participantIds) ? [...val.participantIds] : [],
+      });
+    }
+  });
+  expenseList.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+  const proxyList = [];
+  proxies.forEach((val) => {
+    if (val && typeof val === 'object' && val.coveredPersonId && val.proxyPayerId) {
+      proxyList.push({ ...val });
+    }
+  });
+
+  const settledObj = {};
+  settledTransfers.forEach((val, key) => {
+    if (val && typeof val === 'object') {
+      settledObj[key] = { ...val };
+    }
+  });
+
+  const auditList = auditLog.toArray().slice(-MAX_AUDIT_ENTRIES).reverse();
+
+  return {
+    activity: {
+      id: String(meta.get('id') || ''),
+      name: String(meta.get('name') || ''),
+      date: String(meta.get('date') || new Date().toISOString().slice(0, 10)),
+      baseCurrency,
+      coordinatorPersonId: String(meta.get('coordinatorPersonId') || ''),
+      settlementMode: meta.get('settlementMode') === 'direct' ? 'direct' : 'coordinator',
+      isDemo: Boolean(meta.get('isDemo')),
+      createdAt: String(meta.get('createdAt') || ''),
+      updatedAt: String(meta.get('updatedAt') || ''),
+    },
+    people: peopleList,
+    expenses: expenseList,
+    proxyRules: proxyList,
+    fxRates: fxObj,
+    settledTransfers: settledObj,
+    auditLog: auditList,
+  };
+}
+
+function pushAudit(auditLog, actor, action, detail) {
+  auditLog.push([
+    {
+      id: makeId('aud'),
+      ts: new Date().toISOString(),
+      actor: actor || '',
+      action,
+      detail,
+    },
+  ]);
+  if (auditLog.length > MAX_AUDIT_ENTRIES + 20) {
+    auditLog.delete(0, auditLog.length - MAX_AUDIT_ENTRIES);
+  }
+}
+
+export function updateActivityMeta(doc, patch, actor = '') {
+  mutateDoc(doc, ({ meta, fxRates, auditLog }) => {
+    const oldBase = String(meta.get('baseCurrency') || 'HKD').toUpperCase();
+    for (const [k, v] of Object.entries(patch)) {
+      if (v !== undefined) meta.set(k, v);
+    }
+    if (patch.baseCurrency && String(patch.baseCurrency).toUpperCase() !== oldBase) {
+      const nextBase = String(patch.baseCurrency).toUpperCase();
+      meta.set('baseCurrency', nextBase);
+      const nextDefaults = getDefaultRatesForBase(nextBase);
+      for (const [code, rate] of Object.entries(nextDefaults)) {
+        fxRates.set(code, rate);
+      }
+      pushAudit(auditLog, actor, 'CHANGE_BASE_CURRENCY', `${oldBase} → ${nextBase}`);
+    } else if (patch.name) {
+      pushAudit(auditLog, actor, 'UPDATE_ACTIVITY', patch.name);
+    }
+    meta.set('updatedAt', new Date().toISOString());
+  });
+}
+
+export function addOrUpdatePerson(doc, person, actor = '') {
+  const now = new Date().toISOString();
+  const id = person.id || makeId('person');
+  mutateDoc(doc, ({ meta, people, auditLog }) => {
+    const existing = people.get(id);
+    const nextOrder = existing?.order ?? person.order ?? people.size + 1;
+    const record = {
+      id,
+      name: String(person.name || '').trim(),
+      order: nextOrder,
+      fpsId: String(person.fpsId ?? existing?.fpsId ?? '').trim(),
+      paymeUrl: String(person.paymeUrl ?? existing?.paymeUrl ?? '').trim(),
+      createdAt: existing?.createdAt || now,
+    };
+    people.set(id, record);
+    meta.set('updatedAt', now);
+    if (!existing) {
+      pushAudit(auditLog, actor, 'ADD_PERSON', record.name);
+    }
+  });
+  return id;
+}
+
+export function removePerson(doc, personId, actor = '') {
+  mutateDoc(doc, ({ meta, people, auditLog }) => {
+    const existing = people.get(personId);
+    if (!existing) return;
+    people.delete(personId);
+    if (meta.get('coordinatorPersonId') === personId) {
+      meta.set('coordinatorPersonId', '');
+    }
+    meta.set('updatedAt', new Date().toISOString());
+    pushAudit(auditLog, actor, 'REMOVE_PERSON', existing.name);
+  });
+}
+
+export function addOrUpdateExpense(doc, expense, actor = '') {
+  const now = new Date().toISOString();
+  const id = expense.id || makeId('exp');
+  mutateDoc(doc, ({ meta, expenses, auditLog }) => {
+    const existing = expenses.get(id);
+    const record = {
+      id,
+      date: expense.date || new Date().toISOString().slice(0, 10),
+      description: String(expense.description || '').trim(),
+      originalCurrency: String(expense.originalCurrency || meta.get('baseCurrency') || 'HKD').toUpperCase(),
+      originalAmountMinor: Number(expense.originalAmountMinor),
+      serviceChargeBps: Number(expense.serviceChargeBps || 0),
+      fxRateOverride: expense.fxRateOverride ? Number(expense.fxRateOverride) : null,
+      settledBaseMinor: expense.settledBaseMinor ? Number(expense.settledBaseMinor) : null,
+      payerId: String(expense.payerId),
+      participantIds: [...new Set(expense.participantIds || [])],
+      splitMode: expense.splitMode || 'equal',
+      weights: expense.weights || null,
+      exactSharesMinor: expense.exactSharesMinor || null,
+      updatedBy: actor || existing?.updatedBy || '',
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    };
+    expenses.set(id, record);
+    meta.set('updatedAt', now);
+    pushAudit(auditLog, actor, existing ? 'UPDATE_EXPENSE' : 'ADD_EXPENSE', record.description);
+  });
+  return id;
+}
+
+export function removeExpense(doc, expenseId, actor = '') {
+  let removed = null;
+  mutateDoc(doc, ({ meta, expenses, auditLog }) => {
+    const existing = expenses.get(expenseId);
+    if (!existing) return;
+    removed = existing;
+    expenses.delete(expenseId);
+    meta.set('updatedAt', new Date().toISOString());
+    pushAudit(auditLog, actor, 'DELETE_EXPENSE', existing.description);
+  });
+  return removed;
+}
+
+export function setProxyRule(doc, coveredPersonId, proxyPayerId, actor = '') {
+  const now = new Date().toISOString();
+  mutateDoc(doc, ({ meta, people, proxies, auditLog }) => {
+    proxies.set(coveredPersonId, { coveredPersonId, proxyPayerId, updatedAt: now });
+    meta.set('updatedAt', now);
+    const cName = people.get(coveredPersonId)?.name || coveredPersonId;
+    const pName = people.get(proxyPayerId)?.name || proxyPayerId;
+    pushAudit(auditLog, actor, 'SET_PROXY', `${cName} → ${pName}`);
+  });
+}
+
+export function removeProxyRule(doc, coveredPersonId, actor = '') {
+  mutateDoc(doc, ({ meta, people, proxies, auditLog }) => {
+    if (!proxies.has(coveredPersonId)) return;
+    proxies.delete(coveredPersonId);
+    meta.set('updatedAt', new Date().toISOString());
+    const cName = people.get(coveredPersonId)?.name || coveredPersonId;
+    pushAudit(auditLog, actor, 'REMOVE_PROXY', cName);
+  });
+}
+
+export function setFxRate(doc, currencyCode, rate, actor = '') {
+  const code = String(currencyCode || '').toUpperCase();
+  const num = Number(rate);
+  if (!code || !Number.isFinite(num) || num <= 0) return;
+  mutateDoc(doc, ({ meta, fxRates, auditLog }) => {
+    fxRates.set(code, num);
+    meta.set('updatedAt', new Date().toISOString());
+    pushAudit(auditLog, actor, 'UPDATE_FX', `${code} = ${num}`);
+  });
+}
+
+export function setMultipleFxRates(doc, ratesMap, actor = '') {
+  mutateDoc(doc, ({ meta, fxRates, auditLog }) => {
+    const base = String(meta.get('baseCurrency') || 'HKD').toUpperCase();
+    for (const [code, rate] of Object.entries(ratesMap || {})) {
+      const upper = code.toUpperCase();
+      if (upper === base) {
+        fxRates.set(upper, 1);
+      } else if (Number.isFinite(Number(rate)) && Number(rate) > 0) {
+        fxRates.set(upper, Number(rate));
+      }
+    }
+    meta.set('updatedAt', new Date().toISOString());
+    pushAudit(auditLog, actor, 'BATCH_FX_UPDATE', base);
+  });
+}
+
+export function toggleTransferSettled(doc, key, nextPaid, actor = '') {
+  mutateDoc(doc, ({ meta, settledTransfers }) => {
+    settledTransfers.set(key, {
+      paid: Boolean(nextPaid),
+      updatedAt: new Date().toISOString(),
+      updatedBy: actor || '',
+    });
+    meta.set('updatedAt', new Date().toISOString());
+  });
+}
+
+export function importModelIntoDoc(doc, model, roomId) {
+  const now = new Date().toISOString();
+  const base = String(model.activity?.baseCurrency || 'HKD').toUpperCase();
+  const defaultRates = getDefaultRatesForBase(base);
+
+  mutateDoc(doc, ({ meta, people, expenses, proxies, fxRates, settledTransfers, auditLog }) => {
+    meta.set('id', roomId);
+    meta.set('name', model.activity.name);
+    meta.set('date', model.activity.date || now.slice(0, 10));
+    meta.set('baseCurrency', base);
+    meta.set('coordinatorPersonId', model.activity.coordinatorPersonId || '');
+    meta.set('settlementMode', model.activity.settlementMode === 'direct' ? 'direct' : 'coordinator');
+    meta.set('isDemo', false);
+    meta.set('createdAt', now);
+    meta.set('updatedAt', now);
+
+    const combinedRates = { ...defaultRates, ...(model.fxRates || {}) };
+    for (const [k, v] of Object.entries(combinedRates)) {
+      if (Number.isFinite(Number(v)) && Number(v) > 0) {
+        fxRates.set(k.toUpperCase(), Number(v));
+      }
+    }
+
+    for (const p of model.people || []) {
+      people.set(p.id, { ...p });
+    }
+    for (const e of model.expenses || []) {
+      expenses.set(e.id, { ...e });
+    }
+    for (const r of model.proxyRules || []) {
+      proxies.set(r.coveredPersonId, { ...r, updatedAt: now });
+    }
+    for (const [k, v] of Object.entries(model.settledTransfers || {})) {
+      settledTransfers.set(k, { ...v });
+    }
+    pushAudit(auditLog, 'system', 'IMPORT_BACKUP', model.activity.name);
+  });
+}
+
+export function encodeSnapshotToHashParam(doc) {
+  const update = Y.encodeStateAsUpdate(doc);
+  const compressed = deflateSync(update, { level: 6 });
+  return bytesToBase64Url(compressed);
+}
+
+export function applySnapshotFromHashParam(doc, param) {
+  if (!param) return false;
+  const compressed = base64UrlToBytes(param);
+  const update = inflateSync(compressed);
+  Y.applyUpdate(doc, update, 'snapshot');
+  return true;
+}
+
+export function seedDemoActivity(doc, roomId, lang = 'zh-HK') {
+  const isZh = lang === 'zh-HK';
+  const peopleData = [
+    { id: 'person_karina', name: 'Karina', order: 1, fpsId: '91234567', paymeUrl: 'https://payme.hsbc/karina-demo' },
+    { id: 'person_george', name: 'George', order: 2, fpsId: '', paymeUrl: '' },
+    { id: 'person_alice', name: 'Alice', order: 3, fpsId: '68881234', paymeUrl: '' },
+    { id: 'person_mandy', name: 'Mandy', order: 4, fpsId: '', paymeUrl: '' },
+    { id: 'person_karan', name: 'Karan', order: 5, fpsId: '', paymeUrl: '' },
+    { id: 'person_lisa', name: 'Lisa', order: 6, fpsId: '', paymeUrl: '' },
+  ];
+  const allIds = peopleData.map((p) => p.id);
+
+  initializeActivityMeta(doc, {
+    id: roomId,
+    name: isZh ? '深圳週末美食團（示範）' : 'Shenzhen Weekend Trip (Demo)',
+    date: '2026-12-26',
+    baseCurrency: 'HKD',
+    settlementMode: 'coordinator',
+    initialMembers: peopleData,
+    isDemo: true,
+  });
+
+  mutateDoc(doc, ({ meta, expenses, proxies, fxRates, auditLog }) => {
+    fxRates.set('RMB', 1.08);
+    fxRates.set('JPY', 0.051);
+    meta.set('coordinatorPersonId', 'person_karina');
+
+    const demoExpenses = [
+      {
+        id: 'exp_demo_hsr',
+        date: '2026-12-26',
+        description: isZh ? '高鐵來回西九 → 福田 (6人)' : 'High-Speed Rail West Kowloon ↔ Futian',
+        originalCurrency: 'HKD',
+        originalAmountMinor: 90000,
+        serviceChargeBps: 0,
+        payerId: 'person_karina',
+        participantIds: allIds,
+        splitMode: 'equal',
+        updatedBy: 'Karina',
+      },
+      {
+        id: 'exp_demo_taxi_a',
+        date: '2026-12-26',
+        description: isZh ? '的士 A（福田去酒店）' : 'Taxi A (Station to Hotel)',
+        originalCurrency: 'RMB',
+        originalAmountMinor: 4200,
+        serviceChargeBps: 0,
+        payerId: 'person_alice',
+        participantIds: ['person_alice', 'person_karan', 'person_mandy'],
+        splitMode: 'equal',
+        updatedBy: 'Alice',
+      },
+      {
+        id: 'exp_demo_hotpot',
+        date: '2026-12-26',
+        description: isZh ? '牛肉火鍋晚餐 (+10% 服務費)' : 'Beef Hotpot Dinner (+10% service)',
+        originalCurrency: 'RMB',
+        originalAmountMinor: 118000,
+        serviceChargeBps: 1000,
+        payerId: 'person_karina',
+        participantIds: allIds,
+        splitMode: 'equal',
+        updatedBy: 'Karina',
+      },
+      {
+        id: 'exp_demo_massage',
+        date: '2026-12-27',
+        description: isZh ? '水療按摩（信用卡實扣港幣）' : 'Spa & Massage (card billed HKD)',
+        originalCurrency: 'RMB',
+        originalAmountMinor: 79600,
+        serviceChargeBps: 0,
+        settledBaseMinor: 86800,
+        payerId: 'person_alice',
+        participantIds: ['person_alice', 'person_mandy', 'person_lisa', 'person_karina'],
+        splitMode: 'equal',
+        updatedBy: 'Alice',
+      },
+      {
+        id: 'exp_demo_cafe',
+        date: '2026-12-27',
+        description: isZh ? '手搖茶飲 + 烘焙手信' : 'Milk Tea & Bakery Souvenirs',
+        originalCurrency: 'RMB',
+        originalAmountMinor: 21500,
+        serviceChargeBps: 0,
+        payerId: 'person_mandy',
+        participantIds: allIds,
+        splitMode: 'equal',
+        updatedBy: 'Mandy',
+      },
+    ];
+
+    const now = new Date().toISOString();
+    demoExpenses.forEach((exp) => {
+      expenses.set(exp.id, {
+        ...exp,
+        fxRateOverride: null,
+        settledBaseMinor: exp.settledBaseMinor || null,
+        weights: null,
+        exactSharesMinor: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    proxies.set('person_george', {
+      coveredPersonId: 'person_george',
+      proxyPayerId: 'person_karina',
+      updatedAt: now,
+    });
+
+    pushAudit(auditLog, 'system', 'SEED_DEMO', isZh ? '已載入香港＋深圳示範活動（George 由 Karina 代付）' : 'Loaded HK + SZ demo (Karina covers George)');
+  });
+}
+
+// Local device helpers
+export function getOrCreateDeviceId() {
+  try {
+    let id = window.localStorage.getItem(DEVICE_KEY);
+    if (!id) {
+      id = makeId('dev');
+      window.localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return makeId('dev');
+  }
+}
+
+export function getRememberedIdentity(roomId) {
+  try {
+    return window.localStorage.getItem(IDENTITY_KEY_PREFIX + roomId) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setRememberedIdentity(roomId, personId) {
+  try {
+    if (personId) {
+      window.localStorage.setItem(IDENTITY_KEY_PREFIX + roomId, personId);
+    } else {
+      window.localStorage.removeItem(IDENTITY_KEY_PREFIX + roomId);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function loadActivityIndex() {
+  try {
+    const raw = window.localStorage.getItem(INDEX_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function upsertActivityIndex(entry) {
+  try {
+    const list = loadActivityIndex().filter((item) => item.roomId !== entry.roomId);
+    list.unshift({
+      ...entry,
+      updatedAt: new Date().toISOString(),
+    });
+    window.localStorage.setItem(INDEX_KEY, JSON.stringify(list.slice(0, 50)));
+  } catch {
+    // ignore
+  }
+}
+
+export function removeFromActivityIndex(roomId) {
+  try {
+    const list = loadActivityIndex().filter((item) => item.roomId !== roomId);
+    window.localStorage.setItem(INDEX_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
