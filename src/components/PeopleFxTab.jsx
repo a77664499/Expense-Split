@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  Baby,
   Check,
   ChevronDown,
   ChevronUp,
@@ -415,6 +416,17 @@ export default function PeopleFxTab({
                     {person.name.slice(0, 2).toUpperCase()}
                   </span>
                   <span>{person.name}</span>
+                  <button
+                    id={`btn-toggle-child-${person.id}`}
+                    type="button"
+                    className={`child-role-toggle ${person.isChild ? 'is-child' : ''}`}
+                    aria-pressed={Boolean(person.isChild)}
+                    title={t(lang, 'toggleChildRoleTitle')}
+                    onClick={() => onUpdatePerson({ ...person, isChild: !person.isChild })}
+                  >
+                    {person.isChild && <Baby size={12} />}
+                    <span>{person.isChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')}</span>
+                  </button>
                 </div>
                 <input
                   className="input input-sm"

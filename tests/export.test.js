@@ -69,9 +69,13 @@ describe('Export utilities', () => {
     expect(csv).toContain('594.00'); // 500 * 1.1 * 1.08
   });
 
-  it('roundtrips JSON backup export and parse including deletedExpenses and groups', () => {
+  it('roundtrips JSON backup export and parse including deletedExpenses, groups, and isChild', () => {
     const modelWithTrash = {
       ...sampleModel,
+      people: [
+        { id: 'karina', name: 'Karina', order: 1, fpsId: '91234567', paymeUrl: 'https://payme.hsbc/karina', isChild: false },
+        { id: 'alice', name: 'Alice', order: 2, fpsId: '', paymeUrl: '', isChild: true },
+      ],
       groups: [
         {
           id: 'grp_adults',
@@ -98,6 +102,8 @@ describe('Export utilities', () => {
     const parsed = parseActivityJson(json);
     expect(parsed.activity.name).toBe(sampleModel.activity.name);
     expect(parsed.people).toHaveLength(2);
+    expect(parsed.people[0].isChild).toBe(false);
+    expect(parsed.people[1].isChild).toBe(true);
     expect(parsed.expenses).toHaveLength(1);
     expect(parsed.groups).toHaveLength(1);
     expect(parsed.groups[0].name).toBe('Adults');

@@ -84,6 +84,7 @@ export function initializeActivityMeta(doc, {
         order: typeof member === 'object' && Number.isFinite(member.order) ? member.order : nextOrder,
         fpsId: (typeof member === 'object' && member.fpsId) || '',
         paymeUrl: (typeof member === 'object' && member.paymeUrl) || '',
+        isChild: Boolean(typeof member === 'object' && member.isChild),
         createdAt: now,
       });
       nameToId.set(lower, personId);
@@ -104,12 +105,18 @@ export function initializeActivityMeta(doc, {
 
     (initialGroups || []).forEach((grp) => {
       if (!grp || !Array.isArray(grp.members)) return;
+      const childSet = new Set(
+        (grp.childMembers || [])
+          .map((s) => String(s || '').trim().toLowerCase())
+          .filter(Boolean),
+      );
       const memberIds = [];
       const seenMemberIds = new Set();
       for (const rawName of grp.members) {
         const cleanMemberName = String(rawName || '').trim();
         if (!cleanMemberName) continue;
         const lower = cleanMemberName.toLowerCase();
+        const isChild = childSet.has(lower);
         let pid = nameToId.get(lower);
         if (!pid) {
           nextOrder += 1;
@@ -120,9 +127,15 @@ export function initializeActivityMeta(doc, {
             order: nextOrder,
             fpsId: '',
             paymeUrl: '',
+            isChild,
             createdAt: now,
           });
           nameToId.set(lower, pid);
+        } else if (isChild) {
+          const existing = people.get(pid);
+          if (existing && !existing.isChild) {
+            people.set(pid, { ...existing, isChild: true });
+          }
         }
         if (!seenMemberIds.has(pid)) {
           seenMemberIds.add(pid);
@@ -318,6 +331,7 @@ export function addOrUpdatePerson(doc, person, actor = '') {
       order: nextOrder,
       fpsId: String(person.fpsId ?? existing?.fpsId ?? '').trim(),
       paymeUrl: String(person.paymeUrl ?? existing?.paymeUrl ?? '').trim(),
+      isChild: person.isChild !== undefined ? Boolean(person.isChild) : Boolean(existing?.isChild),
       createdAt: existing?.createdAt || now,
     };
     people.set(id, record);

@@ -333,4 +333,62 @@ describe('Calculator — splitting modes & proxy validation', () => {
     expect(stephenTransfer.amountMinor).toBe(expectedFamilyShare);
     expect(stephenTransfer.fromCoveredNames).toEqual(['helen', 'child 1', 'Child 2']);
   });
+
+  it('reconciles 0.7x and 0x child weights accurately with proper weight tiers', () => {
+    const base = {
+      activity: { id: 'act_kids', name: 'Kids Ratio', date: '2026-12-27', baseCurrency: 'HKD', settlementMode: 'coordinator' },
+      people: [
+        { id: 'helen', name: 'Helen', order: 1, isChild: false },
+        { id: 'stephen', name: 'Stephen', order: 2, isChild: false },
+        { id: 'c1', name: 'Child 1', order: 3, isChild: true },
+        { id: 'c2', name: 'Child 2', order: 4, isChild: true },
+      ],
+      proxyRules: [],
+      fxRates: {},
+    };
+
+    const report07 = buildActivityReport({
+      ...base,
+      expenses: [
+        {
+          id: 'e_07',
+          date: '2026-12-27',
+          description: 'Dinner',
+          originalCurrency: 'HKD',
+          originalAmountMinor: 34000,
+          payerId: 'helen',
+          participantIds: ['helen', 'stephen', 'c1', 'c2'],
+          splitMode: 'weights',
+          weights: { helen: 1, stephen: 1, c1: 0.7, c2: 0.7 },
+        },
+      ],
+    });
+    expect(report07.summary.reconciled).toBe(true);
+    expect(report07.expenseRows[0].totalWeight).toBe(3.4);
+    expect(report07.expenseRows[0].weightTiers[0]).toMatchObject({ weight: 1, count: 2, minShareMinor: 10000 });
+    expect(report07.expenseRows[0].weightTiers[1]).toMatchObject({ weight: 0.7, count: 2, minShareMinor: 7000 });
+
+    const report0 = buildActivityReport({
+      ...base,
+      expenses: [
+        {
+          id: 'e_free',
+          date: '2026-12-27',
+          description: 'Free Kids Meal',
+          originalCurrency: 'HKD',
+          originalAmountMinor: 20000,
+          payerId: 'helen',
+          participantIds: ['helen', 'stephen', 'c1', 'c2'],
+          splitMode: 'weights',
+          weights: { helen: 1, stephen: 1, c1: 0, c2: 0 },
+        },
+      ],
+    });
+    expect(report0.summary.reconciled).toBe(true);
+    const byId = Object.fromEntries(report0.balanceRows.map((b) => [b.personId, b]));
+    expect(byId.helen.originalShareMinor).toBe(10000);
+    expect(byId.stephen.originalShareMinor).toBe(10000);
+    expect(byId.c1.originalShareMinor).toBe(0);
+    expect(byId.c2.originalShareMinor).toBe(0);
+  });
 });

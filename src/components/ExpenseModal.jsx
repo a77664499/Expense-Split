@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Home, Trash2, Users, X } from 'lucide-react';
+import { Baby, Check, ChevronDown, ChevronUp, Home, Trash2, Users, X } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import {
   CURRENCY_LIST,
@@ -83,6 +83,7 @@ export default function ExpenseModal({
     }
     return map;
   });
+  const [customChildWeightStr, setCustomChildWeightStr] = useState('');
   const [exactStrMap, setExactStrMap] = useState(() => {
     const map = {};
     for (const id of allIds) {
@@ -92,6 +93,33 @@ export default function ExpenseModal({
     return map;
   });
   const [error, setError] = useState('');
+
+  const selectedChildren = useMemo(
+    () => people.filter((p) => participantIds.includes(p.id) && p.isChild),
+    [people, participantIds],
+  );
+
+  const commonChildWeight = useMemo(() => {
+    if (selectedChildren.length === 0) return null;
+    const nums = selectedChildren.map((c) => Number(weightsMap[c.id] ?? '1'));
+    if (nums.some((n) => !Number.isFinite(n))) return null;
+    const first = nums[0];
+    return nums.every((n) => Math.abs(n - first) < 1e-6) ? first : null;
+  }, [selectedChildren, weightsMap]);
+
+  const applyWeightToAllChildren = (weightValStr, switchToWeights = false) => {
+    if (selectedChildren.length === 0) return;
+    setWeightsMap((prev) => {
+      const next = { ...prev };
+      for (const child of selectedChildren) {
+        next[child.id] = String(weightValStr);
+      }
+      return next;
+    });
+    if (switchToWeights) {
+      setSplitMode('weights');
+    }
+  };
 
   const serviceChargeBps = useMemo(() => {
     if (servicePreset === 'none') return 0;
@@ -624,6 +652,7 @@ export default function ExpenseModal({
                     className={`choice-chip mint ${selected ? 'selected' : ''}`}
                     onClick={() => toggleParticipant(person.id)}
                   >
+                    {person.isChild && <Baby size={13} />}
                     {person.name}
                   </button>
                 );
@@ -657,8 +686,92 @@ export default function ExpenseModal({
               </button>
             </div>
 
+            {splitMode === 'equal' && selectedChildren.length > 0 && (
+              <div className="child-equal-quick">
+                <span className="child-equal-quick-label">
+                  <Baby size={14} />
+                  {t(lang, 'childEqualQuickLabel')}
+                </span>
+                <button
+                  id="btn-equal-child-0_5"
+                  type="button"
+                  className="weight-preset-btn num"
+                  onClick={() => applyWeightToAllChildren('0.5', true)}
+                >
+                  {t(lang, 'childEqualQuickBtn', { w: '0.5' })}
+                </button>
+                <button
+                  id="btn-equal-child-0_7"
+                  type="button"
+                  className="weight-preset-btn num"
+                  onClick={() => applyWeightToAllChildren('0.7', true)}
+                >
+                  {t(lang, 'childEqualQuickBtn', { w: '0.7' })}
+                </button>
+                <button
+                  id="btn-equal-child-0"
+                  type="button"
+                  className="weight-preset-btn num"
+                  onClick={() => applyWeightToAllChildren('0', true)}
+                >
+                  {t(lang, 'childEqualFreeBtn')}
+                </button>
+              </div>
+            )}
+
             {splitMode === 'weights' && participantIds.length > 0 && (
               <div className="custom-split-list">
+                {selectedChildren.length > 0 && (
+                  <div className="child-shortcut-bar">
+                    <div className="child-shortcut-header">
+                      <Baby size={14} />
+                      <span>
+                        {t(lang, 'childWeightShortcutLabel', { n: selectedChildren.length })}
+                      </span>
+                    </div>
+                    <div className="child-shortcut-controls">
+                      {['0', '0.5', '0.7', '0.8', '1'].map((preset) => (
+                        <button
+                          key={preset}
+                          id={`btn-child-weight-${preset.replace('.', '_')}`}
+                          type="button"
+                          className={`weight-preset-btn num ${
+                            commonChildWeight !== null &&
+                            Math.abs(commonChildWeight - Number(preset)) < 1e-6
+                              ? 'active'
+                              : ''
+                          }`}
+                          onClick={() => {
+                            applyWeightToAllChildren(preset, false);
+                            setCustomChildWeightStr('');
+                          }}
+                        >
+                          {preset === '0' ? t(lang, 'childWeightFree') : `${preset}×`}
+                        </button>
+                      ))}
+                      <input
+                        id="input-child-weight-custom"
+                        type="number"
+                        step="any"
+                        min="0"
+                        className="input input-sm num child-shortcut-custom-input"
+                        value={customChildWeightStr}
+                        placeholder={t(lang, 'childWeightCustomPlaceholder')}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCustomChildWeightStr(val);
+                          if (
+                            val.trim() !== '' &&
+                            Number.isFinite(Number(val)) &&
+                            Number(val) >= 0
+                          ) {
+                            applyWeightToAllChildren(val.trim(), false);
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
                 <div className="weights-header-bar">
                   <span className="num">
                     {t(lang, 'weightsHint', { total: weightedPreview.totalWeight })}
@@ -674,6 +787,11 @@ export default function ExpenseModal({
                       <div key={p.id} className="weight-split-row">
                         <div className="weight-row-left">
                           <strong>{p.name}</strong>
+                          {p.isChild && (
+                            <span className="badge badge-amber child-inline-badge">
+                              {t(lang, 'roleChildBadge')}
+                            </span>
+                          )}
                           {Number.isFinite(liveShare) && (
                             <span className="weight-live-share num">
                               → {formatMoney(liveShare, baseCurrency)}
@@ -697,7 +815,7 @@ export default function ExpenseModal({
                           <input
                             id={`weight-input-${p.id}`}
                             type="number"
-                            step="0.5"
+                            step="any"
                             min="0"
                             className="input input-sm num weight-num-input"
                             value={currentVal}

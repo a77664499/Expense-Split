@@ -250,6 +250,7 @@ export function parseActivityJson(jsonStr) {
       order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx + 1,
       fpsId: String(p.fpsId || ''),
       paymeUrl: String(p.paymeUrl || ''),
+      isChild: Boolean(p.isChild),
     })).filter((p) => p.name),
     expenses: data.expenses,
     deletedExpenses: Array.isArray(data.deletedExpenses) ? data.deletedExpenses : [],

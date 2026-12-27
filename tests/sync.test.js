@@ -12,6 +12,7 @@ import { detectInAppBrowser } from '../src/sync/envCheck.js';
 import {
   addOrUpdateExpense,
   addOrUpdateGroup,
+  addOrUpdatePerson,
   applySnapshotFromHashParam,
   clearRoomSyncMeta,
   createActivityDoc,
@@ -539,5 +540,59 @@ describe('Device-only identity persistence & URL hash purity', () => {
       if (prevWindow === undefined) delete globalThis.window;
       else globalThis.window = prevWindow;
     }
+  });
+});
+
+describe('Child role persistence & CRDT sync', () => {
+  it('sets isChild from initialMembers objects and initialGroups.childMembers, promotes existing member, toggles via addOrUpdatePerson, and merges across replicas', () => {
+    const docA = createActivityDoc();
+    initializeActivityMeta(docA, {
+      id: 'room_kids',
+      name: 'Kids Trip',
+      date: '2026-12-27',
+      baseCurrency: 'HKD',
+      initialMembers: [
+        { id: 'p_helen', name: 'Helen', isChild: false },
+        { id: 'p_shared_kid', name: 'Shared Kid', isChild: false },
+        { id: 'p_tiny', name: 'Tiny', isChild: true },
+      ],
+      initialGroups: [
+        {
+          name: 'Stephen 一家',
+          members: ['Stephen', 'Helen', 'Child 1', 'Shared Kid'],
+          childMembers: ['Child 1', 'Shared Kid'],
+          mergeBilling: true,
+        },
+      ],
+    });
+
+    const byName = Object.fromEntries(readModelFromDoc(docA).people.map((p) => [p.name, p]));
+    expect(byName.Helen.isChild).toBe(false);
+    expect(byName.Stephen.isChild).toBe(false);
+    expect(byName.Tiny.isChild).toBe(true);
+    expect(byName['Child 1'].isChild).toBe(true);
+    // Existing person promoted to isChild: true when marked inside a group
+    expect(byName['Shared Kid'].isChild).toBe(true);
+
+    // Clone to replica B and toggle Child 1 off on B while toggling Tiny off on A
+    const docB = createActivityDoc();
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
+
+    addOrUpdatePerson(docB, { id: byName['Child 1'].id, name: 'Child 1', isChild: false }, 'Helen');
+    addOrUpdatePerson(docA, { id: byName.Tiny.id, name: 'Tiny', isChild: false }, 'Stephen');
+
+    const updateA = Y.encodeStateAsUpdate(docA);
+    const updateB = Y.encodeStateAsUpdate(docB);
+    Y.applyUpdate(docA, updateB, 'remote');
+    Y.applyUpdate(docB, updateA, 'remote');
+
+    const mergedA = Object.fromEntries(readModelFromDoc(docA).people.map((p) => [p.name, p]));
+    const mergedB = Object.fromEntries(readModelFromDoc(docB).people.map((p) => [p.name, p]));
+    expect(mergedA['Child 1'].isChild).toBe(false);
+    expect(mergedB['Child 1'].isChild).toBe(false);
+    expect(mergedA.Tiny.isChild).toBe(false);
+    expect(mergedB.Tiny.isChild).toBe(false);
+    expect(mergedA['Shared Kid'].isChild).toBe(true);
+    expect(mergedB['Shared Kid'].isChild).toBe(true);
   });
 });

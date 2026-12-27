@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Baby,
   Home,
   Plus,
   Sparkles,
@@ -38,10 +39,12 @@ export default function Lobby({
   const [baseCurrency, setBaseCurrency] = useState('HKD');
   const [memberDraft, setMemberDraft] = useState('');
   const [members, setMembers] = useState([]);
+  const [childMemberKeys, setChildMemberKeys] = useState([]);
   const [initialGroups, setInitialGroups] = useState([]);
   const [showGroupForm, setShowGroupForm] = useState(false);
   const [groupNameDraft, setGroupNameDraft] = useState('');
   const [groupMembersDraft, setGroupMembersDraft] = useState('');
+  const [groupChildKeys, setGroupChildKeys] = useState([]);
   const [groupMergeBilling, setGroupMergeBilling] = useState(true);
   const [groupError, setGroupError] = useState('');
   const [myName, setMyName] = useState('');
@@ -60,10 +63,12 @@ export default function Lobby({
     setName('');
     setMemberDraft('');
     setMembers([]);
+    setChildMemberKeys([]);
     setInitialGroups([]);
     setShowGroupForm(false);
     setGroupNameDraft('');
     setGroupMembersDraft('');
+    setGroupChildKeys([]);
     setGroupMergeBilling(true);
     setGroupError('');
     setMyName('');
@@ -82,6 +87,21 @@ export default function Lobby({
     return next;
   };
 
+  const parsedGroupMembers = useMemo(() => {
+    const parts = groupMembersDraft
+      .split(/[,，\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return mergeUniqueNames([], parts);
+  }, [groupMembersDraft]);
+
+  const toggleDraftGroupChild = (memberName) => {
+    const key = memberName.toLowerCase();
+    setGroupChildKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  };
+
   const addDraftMembers = (rawText) => {
     const parts = rawText
       .split(/[,，\n]+/)
@@ -93,15 +113,12 @@ export default function Lobby({
   };
 
   const handleAddCreateGroup = () => {
-    const parts = groupMembersDraft
-      .split(/[,，\n]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const unique = mergeUniqueNames([], parts);
+    const unique = parsedGroupMembers;
     if (unique.length < 2) {
       setGroupError(t(lang, 'createGroupMinMembersErr'));
       return;
     }
+    const childMembers = unique.filter((m) => groupChildKeys.includes(m.toLowerCase()));
     const resolvedName = groupNameDraft.trim() || (
       groupMergeBilling
         ? t(lang, 'familyGroupDefaultName', { name: unique[0] })
@@ -113,12 +130,19 @@ export default function Lobby({
         id: `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         name: resolvedName,
         members: unique,
+        childMembers,
         mergeBilling: groupMergeBilling,
       },
     ]);
     setMembers((prev) => mergeUniqueNames(prev, unique));
+    if (childMembers.length > 0) {
+      setChildMemberKeys((prev) => [
+        ...new Set([...prev, ...childMembers.map((m) => m.toLowerCase())]),
+      ]);
+    }
     setGroupNameDraft('');
     setGroupMembersDraft('');
+    setGroupChildKeys([]);
     setGroupMergeBilling(true);
     setGroupError('');
     setShowGroupForm(false);
@@ -157,9 +181,22 @@ export default function Lobby({
       return;
     }
 
+    const childKeySet = new Set(childMemberKeys);
+    for (const grp of initialGroups) {
+      for (const cm of grp.childMembers || []) {
+        childKeySet.add(String(cm || '').trim().toLowerCase());
+      }
+    }
+
+    const initialMembersPayload = mergedMembers.map((memberName) => ({
+      name: memberName,
+      isChild: childKeySet.has(memberName.toLowerCase()),
+    }));
+
     const groupsToPass = initialGroups.map((g) => ({
       name: g.name,
       members: g.members,
+      childMembers: g.childMembers || [],
       mergeBilling: g.mergeBilling,
     }));
 
@@ -169,7 +206,7 @@ export default function Lobby({
       name: cleanName,
       date,
       baseCurrency,
-      initialMembers: mergedMembers,
+      initialMembers: initialMembersPayload,
       initialGroups: groupsToPass,
       myName: cleanMyName,
     });
@@ -527,6 +564,11 @@ export default function Lobby({
                         {grp.mergeBilling ? <Home size={13} /> : <Users size={13} />}
                         <span className="create-group-pill-title">{grp.name}</span>
                         <span className="badge badge-neutral num">{grp.members.length}</span>
+                        {grp.childMembers?.length > 0 && (
+                          <span className="badge badge-amber num">
+                            {t(lang, 'createGroupChildrenCount', { n: grp.childMembers.length })}
+                          </span>
+                        )}
                         {grp.mergeBilling && (
                           <span className="create-group-pill-meta">
                             · {t(lang, 'createGroupPayerTag', { name: grp.members[0] })}
@@ -577,6 +619,32 @@ export default function Lobby({
                         placeholder={t(lang, 'createGroupMembersPlaceholder')}
                       />
                     </div>
+                    {parsedGroupMembers.length > 0 && (
+                      <div className="create-group-child-picker">
+                        <span className="create-group-child-label">
+                          {t(lang, 'createGroupChildrenLabel')}
+                        </span>
+                        <div className="chip-group">
+                          {parsedGroupMembers.map((memberName, idx) => {
+                            const isChild = groupChildKeys.includes(memberName.toLowerCase());
+                            return (
+                              <button
+                                key={memberName}
+                                id={`create-group-child-${idx}`}
+                                type="button"
+                                className={`child-pick-chip ${isChild ? 'selected' : ''}`}
+                                aria-pressed={isChild}
+                                onClick={() => toggleDraftGroupChild(memberName)}
+                              >
+                                <Baby size={13} />
+                                <span>{memberName}</span>
+                                {isChild && <span>({t(lang, 'roleChildBadge')})</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                     <label className="checkbox-row" style={{ fontSize: 12.5 }}>
                       <input
                         id="chk-create-group-merge"
@@ -600,6 +668,7 @@ export default function Lobby({
                         className="btn btn-secondary btn-sm"
                         onClick={() => {
                           setGroupError('');
+                          setGroupChildKeys([]);
                           setShowGroupForm(false);
                         }}
                       >
