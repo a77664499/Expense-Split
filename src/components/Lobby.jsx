@@ -8,6 +8,7 @@ import {
   Plus,
   Sparkles,
   Upload,
+  ShieldAlert,
   ShieldCheck,
   WifiOff,
   Lock,
@@ -24,6 +25,7 @@ import { formatLocalDate, getLocalIsoDate } from '../core/utils.js';
 import { parseRoomLink } from '../sync/crypto.js';
 import { detectInAppBrowser, dismissBanner, isDismissedBanner } from '../sync/envCheck.js';
 import LangToggle from './LangToggle.jsx';
+import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
 const IN_APP_BANNER_KEY = 'splitledger_dismiss_inapp_v1';
 
@@ -57,6 +59,7 @@ export default function Lobby({
   const [importError, setImportError] = useState('');
   const [joinLinkDraft, setJoinLinkDraft] = useState('');
   const [joinLinkError, setJoinLinkError] = useState('');
+  const [confirmDialog, setConfirmDialog] = useState(null);
   const [inAppDismissed, setInAppDismissed] = useState(() => isDismissedBanner(IN_APP_BANNER_KEY));
   const fileInputRef = useRef(null);
   const joinLinkInputRef = useRef(null);
@@ -237,15 +240,30 @@ export default function Lobby({
       mergeBilling: g.mergeBilling,
     }));
 
-    setShowCreate(false);
-    resetCreateForm();
-    onCreateActivity({
-      name: cleanName,
-      date,
-      baseCurrency,
-      initialMembers: initialMembersPayload,
-      initialGroups: groupsToPass,
-      myName: cleanMyName,
+    setConfirmDialog({
+      tone: 'warning',
+      title: t(lang, 'confirmCreateActivityTitle'),
+      summaryLines: [
+        { label: t(lang, 'activityNameLabel'), value: cleanName },
+        { label: t(lang, 'activityDateLabel'), value: date },
+        { label: t(lang, 'baseCurrencyLabel'), value: baseCurrency },
+        { label: t(lang, 'colPerson'), value: String(initialMembersPayload.length) },
+      ],
+      warnings: [t(lang, 'warnLinkFullPower'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'createAndOpen'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        setShowCreate(false);
+        resetCreateForm();
+        onCreateActivity({
+          name: cleanName,
+          date,
+          baseCurrency,
+          initialMembers: initialMembersPayload,
+          initialGroups: groupsToPass,
+          myName: cleanMyName,
+        });
+      },
     });
   };
 
@@ -257,7 +275,21 @@ export default function Lobby({
       const text = await file.text();
       const parsed = parseActivityJson(text);
       setImportError('');
-      onImportModel(parsed);
+      setConfirmDialog({
+        tone: 'warning',
+        title: t(lang, 'confirmImportJsonTitle'),
+        summaryLines: [
+          { label: t(lang, 'summaryActivity'), value: parsed.activity.name },
+          { label: t(lang, 'colPerson'), value: String(parsed.people.length) },
+          { label: t(lang, 'colExpense'), value: String(parsed.expenses.length) },
+        ],
+        warnings: [t(lang, 'warnImportJson'), t(lang, 'warnUnverifiedIdentity')],
+        confirmLabel: t(lang, 'confirmProceed'),
+        onConfirm: () => {
+          setConfirmDialog(null);
+          onImportModel(parsed);
+        },
+      });
     } catch {
       setImportError(t(lang, 'importError'));
     }
@@ -498,9 +530,17 @@ export default function Lobby({
                         title={t(lang, 'removeFromDevice')}
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (window.confirm(t(lang, 'removeConfirm', { name: item.name }))) {
-                            onRemoveActivity(item.roomId);
-                          }
+                          setConfirmDialog({
+                            tone: 'danger',
+                            title: t(lang, 'confirmRemoveActivityTitle'),
+                            summaryLines: [{ label: t(lang, 'summaryActivity'), value: item.name }],
+                            warnings: [t(lang, 'removeConfirm', { name: item.name })],
+                            confirmLabel: t(lang, 'confirmDelete'),
+                            onConfirm: () => {
+                              setConfirmDialog(null);
+                              onRemoveActivity(item.roomId);
+                            },
+                          });
                         }}
                       >
                         <Trash2 size={15} style={{ color: 'var(--ink-400)' }} />
@@ -524,7 +564,15 @@ export default function Lobby({
             </div>
           )}
           <div className="app-version-footer num">
-            SplitLedger · build {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}
+            <span>SplitLedger · build {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}</span>
+            <a
+              className="version-changelog-link"
+              href="https://github.com/a77664499/Expense-Split/blob/splitledger-v2/CHANGELOG.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t(lang, 'changelogLink')}
+            </a>
           </div>
         </div>
       </main>
@@ -778,6 +826,11 @@ export default function Lobby({
                   placeholder={t(lang, 'myNamePlaceholder')}
                 />
               </div>
+
+              <div className="security-notice-banner tone-warning">
+                <ShieldAlert size={15} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{t(lang, 'createSecurityNotice')}</span>
+              </div>
             </div>
             <div className="modal-footer">
               <button
@@ -797,6 +850,18 @@ export default function Lobby({
           </form>
         </div>
       )}
+
+      <ConfirmWarningModal
+        open={Boolean(confirmDialog)}
+        lang={lang}
+        tone={confirmDialog?.tone || 'warning'}
+        title={confirmDialog?.title || ''}
+        summaryLines={confirmDialog?.summaryLines || []}
+        warnings={confirmDialog?.warnings || []}
+        confirmLabel={confirmDialog?.confirmLabel}
+        onConfirm={confirmDialog?.onConfirm}
+        onCancel={() => setConfirmDialog(null)}
+      />
     </div>
   );
 }

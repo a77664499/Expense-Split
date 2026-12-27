@@ -333,39 +333,65 @@ export function addOrUpdatePerson(doc, person, actor = '') {
     ).trim();
     const safePayme = rawPayme ? normalizeSafeHttpUrl(rawPayme) : '';
     const nextOrder = existing?.order ?? person.order ?? people.size + 1;
+    const nextFpsId = String(person.fpsId ?? existing?.fpsId ?? '').trim();
+    const paymentChangedFields = [];
+    if (existing && (existing.fpsId || '') !== nextFpsId) {
+      paymentChangedFields.push('FPS');
+    }
+    if (existing && (existing.paymeUrl || '') !== safePayme) {
+      paymentChangedFields.push('PayMe');
+    }
+    const isNewWithPayment = !existing && Boolean(nextFpsId || safePayme);
     const record = {
       id,
       name: cleanName,
       order: nextOrder,
-      fpsId: String(person.fpsId ?? existing?.fpsId ?? '').trim(),
+      fpsId: nextFpsId,
       paymeUrl: safePayme,
       isChild: person.isChild !== undefined ? Boolean(person.isChild) : Boolean(existing?.isChild),
+      paymentUpdatedAt:
+        paymentChangedFields.length > 0 || isNewWithPayment
+          ? now
+          : existing?.paymentUpdatedAt || '',
+      paymentUpdatedBy:
+        paymentChangedFields.length > 0 || isNewWithPayment
+          ? actor || ''
+          : existing?.paymentUpdatedBy || '',
       createdAt: existing?.createdAt || now,
     };
     people.set(id, record);
     meta.set('updatedAt', now);
     if (!existing) {
       pushAudit(auditLog, actor, 'ADD_PERSON', record.name);
-    } else if (existing.name !== record.name) {
-      const oldName = existing.name;
-      const newName = record.name;
-      const groupUpdates = [];
-      groups.forEach((val, key) => {
-        if (val?.linkedProxyPayerId !== id) return;
-        let nextGroupName = val.name;
-        if (val.name === `${oldName} 一家`) {
-          nextGroupName = `${newName} 一家`;
-        } else if (val.name === `${oldName}'s Family` || val.name === `${oldName}’s Family`) {
-          nextGroupName = `${newName}'s Family`;
-        }
-        if (nextGroupName !== val.name) {
-          groupUpdates.push([key, { ...val, name: nextGroupName, updatedAt: now }]);
-        }
-      });
-      for (const [key, nextVal] of groupUpdates) {
-        groups.set(key, nextVal);
+      if (isNewWithPayment) {
+        const addedFields = [nextFpsId ? 'FPS' : '', safePayme ? 'PayMe' : ''].filter(Boolean);
+        pushAudit(auditLog, actor, 'UPDATE_PAYMENT_INFO', `${record.name} (${addedFields.join(' / ')})`);
       }
-      pushAudit(auditLog, actor, 'RENAME_PERSON', `${oldName} → ${newName}`);
+    } else {
+      if (existing.name !== record.name) {
+        const oldName = existing.name;
+        const newName = record.name;
+        const groupUpdates = [];
+        groups.forEach((val, key) => {
+          if (val?.linkedProxyPayerId !== id) return;
+          let nextGroupName = val.name;
+          if (val.name === `${oldName} 一家`) {
+            nextGroupName = `${newName} 一家`;
+          } else if (val.name === `${oldName}'s Family` || val.name === `${oldName}’s Family`) {
+            nextGroupName = `${newName}'s Family`;
+          }
+          if (nextGroupName !== val.name) {
+            groupUpdates.push([key, { ...val, name: nextGroupName, updatedAt: now }]);
+          }
+        });
+        for (const [key, nextVal] of groupUpdates) {
+          groups.set(key, nextVal);
+        }
+        pushAudit(auditLog, actor, 'RENAME_PERSON', `${oldName} → ${newName}`);
+      }
+      if (paymentChangedFields.length > 0) {
+        pushAudit(auditLog, actor, 'UPDATE_PAYMENT_INFO', `${record.name} (${paymentChangedFields.join(' / ')})`);
+      }
     }
   });
   return id;
@@ -735,14 +761,15 @@ export function setMultipleFxRates(doc, ratesMap, actor = '') {
   });
 }
 
-export function toggleTransferSettled(doc, key, nextPaid, actor = '') {
-  mutateDoc(doc, ({ meta, settledTransfers }) => {
+export function toggleTransferSettled(doc, key, nextPaid, actor = '', detail = '') {
+  mutateDoc(doc, ({ meta, settledTransfers, auditLog }) => {
     settledTransfers.set(key, {
       paid: Boolean(nextPaid),
       updatedAt: new Date().toISOString(),
       updatedBy: actor || '',
     });
     meta.set('updatedAt', new Date().toISOString());
+    pushAudit(auditLog, actor, nextPaid ? 'MARK_SETTLED' : 'UNMARK_SETTLED', detail || key);
   });
 }
 

@@ -1,0 +1,56 @@
+# 更新紀錄 / Changelog
+
+All notable changes to **夾數易 SplitLedger** (`https://a77664499.github.io/Expense-Split/`) are documented in this file.
+
+## Security Hardening & Safer Defaults (2026-12-27)
+- **WhatsApp summary safe defaults**: Both *Include FPS / PayMe details* and *Attach offline snapshot backup link* are now **unchecked by default**. Enabling either option requires a separate, explicit confirmation warning.
+- **Strict Content-Security-Policy (CSP)**: Added production `<meta http-equiv="Content-Security-Policy">` restricting scripts to `'self'` and outbound network connections exclusively to the 4 configured Nostr relays (`wss://relay.damus.io`, `wss://nos.lol`, `wss://relay.primal.net`, `wss://nostr.mom`) and the FX feed (`https://cdn.jsdelivr.net`).
+- **Confirmation warning modals across sensitive actions**: Added reusable in-app warning dialogs (`ConfirmWarningModal`) before saving/deleting expenses, modifying or deleting members/FPS/PayMe/FX/proxy/groups, copying links or payment IDs, opening PayMe URLs, marking transfers paid, sharing via WhatsApp, exporting CSV/JSON backups, creating activities, importing backups, or leaving with unsynced changes.
+- **Unverified identity & payment-tampering visibility**: Explicitly warns users that *"Who am I?"* is self-selected without authentication and that anyone holding a room link has full edit permissions. Tracks `paymentUpdatedAt` / `paymentUpdatedBy` and highlights `UPDATE_PAYMENT_INFO` events in the audit log; logs `MARK_SETTLED` / `UNMARK_SETTLED` events too.
+- **Public build footer link**: Retained the live build SHA in the footer and added a direct link to this public `CHANGELOG.md`.
+
+## `d8c0775` — Join Activity via Link & iOS Safe Area (2026-12-27)
+- Added **Join Activity via Link** in the Lobby (supports full URLs, snapshot URLs, bare `#r=...&k=...`, or entire WhatsApp invite messages) for iOS Safari Home Screen PWA users.
+- Added a syncing loading state when opening a live link before relay data arrives.
+- Fixed iPhone status bar / Dynamic Island top overlap (`env(safe-area-inset-top)`).
+
+## `4c85175` — Collaborative Input & Validation Hardening (2026-12-27)
+- Switched FPS/PayMe inputs to controlled draft state with blur-only dirty commits and `https://` normalization / unsafe-scheme rejection (`normalizeSafeHttpUrl`).
+- Buffered FX rate inputs (`step="any"`) so clearing and multi-decimal editing work cleanly.
+- Changed custom service charge and per-expense FX override inputs to `step="any"` with submit validation.
+- Auto-reset stale date filters when deleting the last expense on a filtered date.
+- Replaced UTC date fallbacks with local timezone helpers (`getLocalIsoDate`, `formatLocalDate`).
+- Added inline member rename (syncs default linked family group names).
+
+## `df42f3d` — Child Tagging & Weight Shortcuts (2026-12-27)
+- Mark members as children right when creating a group, or toggle `Adult / Child` anytime in Members.
+- Added 1-tap child weight shortcuts (`0× Free`, `0.5×`, `0.7×`, `0.8×`, `1×`, custom decimal) in both Equal and Weights modes (`step="any"`).
+- Improved mobile stacking for weight split rows below `520px`.
+
+## `6414606` — Device-Only Auto WhoAmI Prompt (2026-12-27)
+- Automatically prompts new devices to pick who they are (stored strictly in per-device `localStorage`, never in the room URL hash).
+- Showed `updatedBy` on mobile expense cards and fixed `.mobile-fab` positioning.
+
+## `ebd2e12` — 1-Tap Switch Proxy Payer (2026-12-27)
+- Added atomic `transferProxyGroupPayer` with cycle checking and linked family group name updates, plus inline card switch panel and builder quick-swap banner.
+
+## `62329e5` — Versioned Service Worker Cache Busting (2026-12-27)
+- Stamped build-versioned cache names into `dist/sw.js` with network-first HTML/manifest handling and visible build SHA in Lobby & Sync Status modal.
+
+## `bb747cb` — Step-1 Family / Quick-Select Groups & Expense Presets (2026-12-27)
+- Added group creation during Step 1, quick-select group toggles with full/partial/empty indicators in ExpenseModal, and bilingual quick description preset chips.
+
+## `72cdb2c` — Multi-Person Family Proxy Groups (2026-12-27)
+- Upgraded proxy payment rules so one payer can cover multiple family members or children together with automatic billing aggregation.
+
+## `6df9ccd` — Pre-Open Sync Check & In-App Browser Warnings (2026-12-27)
+- Added `SyncStatusModal`, relay diagnostics, in-app browser warnings (WhatsApp / WeChat / Instagram / Facebook / LINE), and unsynced leave guards.
+
+## `1a1440f` — Weighted & Exact Split Breakdowns (2026-12-27)
+- Added weighted tier previews, live share breakdowns, optional expense remarks, and enhanced CSV output.
+
+## `e97e0f3` — Soft-Delete Trash & WhatsApp Snapshot Backup (2026-12-27)
+- Added CRDT-synced soft-delete trash (restore, purge, empty trash), undo toast, and compressed URL snapshot backup support.
+
+## `1e4f813` / `3a550c3` — Initial SplitLedger v2 PWA & GitHub Pages Deploy
+- Zero-server, AES-256-GCM end-to-end encrypted, Yjs CRDT collaborative expense-splitting PWA with integer minor-unit math, 14 currencies, bilingual `zh-HK` / `en` UI, Coordinator Hub & Direct Minimal settlement modes, and GitHub Pages auto-deployment.

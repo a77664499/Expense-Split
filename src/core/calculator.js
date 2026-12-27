@@ -551,6 +551,8 @@ export function buildActivityReport(model, options = {}) {
       toCoveredNames: balanceById.get(tr.toPersonId)?.coveredPersonNames || [],
       toFpsId: toPerson.fpsId || '',
       toPaymeUrl: toPerson.paymeUrl || '',
+      toPaymentUpdatedAt: toPerson.paymentUpdatedAt || '',
+      toPaymentUpdatedBy: toPerson.paymentUpdatedBy || '',
       isSettled: Boolean(model.settledTransfers?.[key]?.paid),
     };
   });

@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileJson,
   MessageSquareText,
+  ShieldAlert,
 } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { formatMoney } from '../core/currencies.js';
@@ -20,6 +21,7 @@ import {
 } from '../core/export.js';
 import { buildRoomHash } from '../sync/crypto.js';
 import { encodeSnapshotToHashParam, MAX_SNAPSHOT_PARAM_LEN } from '../sync/docModel.js';
+import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
 export default function ReportTab({
   lang,
@@ -32,9 +34,10 @@ export default function ReportTab({
   onChangeCoordinator,
   onToggleTransferSettled,
 }) {
-  const [includePayInfo, setIncludePayInfo] = useState(true);
-  const [includeSnapshotBackup, setIncludeSnapshotBackup] = useState(true);
+  const [includePayInfo, setIncludePayInfo] = useState(false);
+  const [includeSnapshotBackup, setIncludeSnapshotBackup] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
+  const [confirmDialog, setConfirmDialog] = useState(null);
   const baseCurrency = report.summary.baseCurrency;
   const mode = report.summary.settlementMode;
 
@@ -76,28 +79,238 @@ export default function ReportTab({
     setTimeout(() => setCopiedKey(''), 2000);
   };
 
-  const handleCopyWhatsApp = () => {
-    const useSnapshot = includeSnapshotBackup && !snapshotMeta.snapshotTooLarge && Boolean(snapshotMeta.snapshotUrl);
-    const shareUrl = useSnapshot ? snapshotMeta.snapshotUrl : snapshotMeta.liveUrl;
-    const text = buildWhatsAppSummary(report, model, {
-      lang,
-      shareUrl,
-      includePaymentInfo: includePayInfo,
-      isSnapshotBackup: useSnapshot,
+  const handleToggleIncludePay = (e) => {
+    const nextChecked = e.target.checked;
+    if (!nextChecked) {
+      setIncludePayInfo(false);
+      return;
+    }
+    setConfirmDialog({
+      tone: 'warning',
+      title: t(lang, 'confirmIncludePayTitle'),
+      warnings: [
+        t(lang, 'warnIncludePay1'),
+        t(lang, 'warnIncludePay2'),
+        t(lang, 'warnVerifyPaymentDirect'),
+      ],
+      confirmLabel: t(lang, 'confirmEnable'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        setIncludePayInfo(true);
+      },
     });
-    copyText(text, 'wa');
+  };
+
+  const handleToggleIncludeSnapshot = (e) => {
+    const nextChecked = e.target.checked;
+    if (!nextChecked) {
+      setIncludeSnapshotBackup(false);
+      return;
+    }
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmIncludeSnapTitle'),
+      summaryLines: snapshotMeta.snapshotTooLarge
+        ? [{ label: t(lang, 'summaryActivity'), value: report.summary.name }]
+        : [
+            { label: t(lang, 'summaryActivity'), value: report.summary.name },
+            { label: t(lang, 'snapshotSizeNote', { kb: snapshotMeta.snapshotKb }), value: 'URL #r=&k=&s=' },
+          ],
+      warnings: [
+        t(lang, 'warnIncludeSnap1'),
+        t(lang, 'warnIncludeSnap2'),
+        t(lang, 'warnLinkFullPower'),
+      ],
+      confirmLabel: t(lang, 'confirmEnable'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        setIncludeSnapshotBackup(true);
+      },
+    });
+  };
+
+  const handleCopyWhatsApp = () => {
+    const useSnapshot =
+      includeSnapshotBackup && !snapshotMeta.snapshotTooLarge && Boolean(snapshotMeta.snapshotUrl);
+    const shareUrl = includeSnapshotBackup
+      ? useSnapshot
+        ? snapshotMeta.snapshotUrl
+        : snapshotMeta.liveUrl
+      : '';
+    const warnings = [t(lang, 'warnUnverifiedIdentity')];
+    if (includePayInfo) warnings.push(t(lang, 'warnVerifyPaymentDirect'));
+    if (includeSnapshotBackup) warnings.push(t(lang, 'warnIncludeSnap1'));
+
+    setConfirmDialog({
+      tone: includeSnapshotBackup ? 'danger' : includePayInfo ? 'warning' : 'warning',
+      title: t(lang, 'confirmCopyWaTitle'),
+      summaryLines: [
+        { label: t(lang, 'summaryActivity'), value: report.summary.name },
+        { label: t(lang, 'waSummaryPayIncluded'), value: includePayInfo ? t(lang, 'yesLabel') : t(lang, 'noLabel') },
+        { label: t(lang, 'waSummarySnapIncluded'), value: includeSnapshotBackup ? t(lang, 'yesLabel') : t(lang, 'noLabel') },
+      ],
+      warnings,
+      confirmLabel: t(lang, 'confirmCopy'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        const text = buildWhatsAppSummary(report, model, {
+          lang,
+          shareUrl,
+          includePaymentInfo: includePayInfo,
+          isSnapshotBackup: useSnapshot,
+        });
+        copyText(text, 'wa');
+      },
+    });
   };
 
   const handleExportCsv = () => {
-    const csv = buildReportCsv(report, model);
-    const safeName = (model.activity.name || 'splitledger').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
-    triggerTextDownload(`${safeName}_report.csv`, csv, 'text/csv;charset=utf-8');
+    setConfirmDialog({
+      tone: 'warning',
+      title: t(lang, 'confirmExportCsvTitle'),
+      summaryLines: [
+        { label: t(lang, 'summaryActivity'), value: report.summary.name },
+        { label: t(lang, 'summaryTotal'), value: formatMoney(report.summary.totalBaseMinor, baseCurrency) },
+      ],
+      warnings: [t(lang, 'warnExportCsv'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmExport'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        const csv = buildReportCsv(report, model);
+        const safeName = (model.activity.name || 'splitledger').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+        triggerTextDownload(`${safeName}_report.csv`, csv, 'text/csv;charset=utf-8');
+      },
+    });
   };
 
   const handleExportJson = () => {
-    const json = exportActivityJson(model);
-    const safeName = (model.activity.name || 'splitledger').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
-    triggerTextDownload(`${safeName}_backup.json`, json, 'application/json;charset=utf-8');
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmExportJsonTitle'),
+      summaryLines: [
+        { label: t(lang, 'summaryActivity'), value: report.summary.name },
+        { label: t(lang, 'summaryTotal'), value: formatMoney(report.summary.totalBaseMinor, baseCurrency) },
+      ],
+      warnings: [t(lang, 'warnExportJson'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmExport'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        const json = exportActivityJson(model);
+        const safeName = (model.activity.name || 'splitledger').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+        triggerTextDownload(`${safeName}_backup.json`, json, 'application/json;charset=utf-8');
+      },
+    });
+  };
+
+  const requestModeChange = (nextMode) => {
+    if (nextMode === mode) return;
+    setConfirmDialog({
+      tone: 'warning',
+      title: t(lang, 'confirmChangeModeTitle'),
+      summaryLines: [
+        {
+          label: t(lang, 'settlementModeLabel'),
+          value: `${mode === 'coordinator' ? t(lang, 'modeCoordinator') : t(lang, 'modeDirect')} → ${
+            nextMode === 'coordinator' ? t(lang, 'modeCoordinator') : t(lang, 'modeDirect')
+          }`,
+        },
+      ],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmProceed'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        onChangeMode(nextMode);
+      },
+    });
+  };
+
+  const requestCoordinatorChange = (nextId) => {
+    if (!nextId || nextId === report.summary.coordinatorPersonId) return;
+    const nextName = model.people.find((p) => p.id === nextId)?.name || nextId;
+    setConfirmDialog({
+      tone: 'warning',
+      title: t(lang, 'confirmChangeCoordTitle'),
+      summaryLines: [
+        {
+          label: t(lang, 'coordinatorLabel'),
+          value: `${report.summary.coordinatorName || '—'} → ${nextName}`,
+        },
+      ],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmProceed'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        onChangeCoordinator(nextId);
+      },
+    });
+  };
+
+  const requestCopyFps = (tr) => {
+    const editedBy = tr.toPaymentUpdatedBy || t(lang, 'deletedUnknownActor');
+    const summaryLines = [
+      { label: t(lang, 'colPerson'), value: tr.toName },
+      { label: 'FPS', value: tr.toFpsId },
+      { label: t(lang, 'colAmount'), value: formatMoney(tr.amountMinor, baseCurrency) },
+    ];
+    if (tr.toPaymentUpdatedAt) {
+      summaryLines.push(t(lang, 'paymentLastEditedMeta', { by: editedBy }));
+    }
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmCopyFpsTitle'),
+      summaryLines,
+      warnings: [t(lang, 'warnVerifyPaymentDirect'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmCopy'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        copyText(tr.toFpsId, `fps-${tr.key}`);
+      },
+    });
+  };
+
+  const requestOpenPayme = (tr, safePaymeUrl) => {
+    const editedBy = tr.toPaymentUpdatedBy || t(lang, 'deletedUnknownActor');
+    const summaryLines = [
+      { label: t(lang, 'colPerson'), value: tr.toName },
+      { label: 'PayMe', value: safePaymeUrl },
+      { label: t(lang, 'colAmount'), value: formatMoney(tr.amountMinor, baseCurrency) },
+    ];
+    if (tr.toPaymentUpdatedAt) {
+      summaryLines.push(t(lang, 'paymentLastEditedMeta', { by: editedBy }));
+    }
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmOpenPaymeTitle'),
+      summaryLines,
+      warnings: [t(lang, 'warnVerifyPaymentDirect'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmOpenLink'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        window.open(safePaymeUrl, '_blank', 'noopener,noreferrer');
+      },
+    });
+  };
+
+  const requestTogglePaid = (tr) => {
+    const nextPaid = !tr.isSettled;
+    const detail = `${tr.fromName} → ${tr.toName}: ${formatMoney(tr.amountMinor, baseCurrency)}`;
+    setConfirmDialog({
+      tone: 'warning',
+      title: t(lang, 'confirmTogglePaidTitle'),
+      summaryLines: [
+        detail,
+        {
+          label: t(lang, 'colStatus'),
+          value: nextPaid ? t(lang, 'markPaid') : t(lang, 'unmarkPaid'),
+        },
+      ],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmProceed'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        onToggleTransferSettled(tr.key, nextPaid, detail);
+      },
+    });
   };
 
   return (
@@ -114,7 +327,7 @@ export default function ReportTab({
                 id="btn-mode-coordinator"
                 type="button"
                 className={mode === 'coordinator' ? 'active' : ''}
-                onClick={() => onChangeMode('coordinator')}
+                onClick={() => requestModeChange('coordinator')}
               >
                 {t(lang, 'modeCoordinator')}
               </button>
@@ -122,7 +335,7 @@ export default function ReportTab({
                 id="btn-mode-direct"
                 type="button"
                 className={mode === 'direct' ? 'active' : ''}
-                onClick={() => onChangeMode('direct')}
+                onClick={() => requestModeChange('direct')}
               >
                 {t(lang, 'modeDirect')}
               </button>
@@ -142,7 +355,7 @@ export default function ReportTab({
                   id="select-coordinator"
                   className="select"
                   value={report.summary.coordinatorPersonId}
-                  onChange={(e) => onChangeCoordinator(e.target.value)}
+                  onChange={(e) => requestCoordinatorChange(e.target.value)}
                 >
                   {model.people.map((person) => (
                     <option key={person.id} value={person.id}>
@@ -162,7 +375,7 @@ export default function ReportTab({
                     <button
                       type="button"
                       className="btn btn-soft btn-sm"
-                      onClick={() => onChangeCoordinator(report.summary.suggestedCoordinatorId)}
+                      onClick={() => requestCoordinatorChange(report.summary.suggestedCoordinatorId)}
                     >
                       {t(lang, 'applySuggested')}
                     </button>
@@ -208,74 +421,88 @@ export default function ReportTab({
             {t(lang, 'noTransfersNeeded')}
           </div>
         ) : (
-          <div className="transfer-list">
-            {report.transferRows.map((tr) => (
-              <div key={tr.key} className={`transfer-row ${tr.isSettled ? 'settled' : ''}`}>
-                <div>
-                  <div className="transfer-route">
-                    <span>{tr.fromName}</span>
-                    <ArrowRight size={16} style={{ color: 'var(--ink-400)' }} />
-                    <span>{tr.toName}</span>
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 5, alignItems: 'center' }}>
-                    <span className={`badge ${tr.type === 'payout' ? 'badge-ice' : 'badge-mint'}`}>
-                      {tr.type === 'collect'
-                        ? t(lang, 'transferCollect')
-                        : tr.type === 'payout'
-                          ? t(lang, 'transferPayout')
-                          : t(lang, 'transferDirect')}
-                    </span>
-                    {tr.type !== 'payout' && tr.fromCoveredNames?.length > 0 && (
-                      <span className="badge badge-ice badge-wrap">
-                        {t(lang, 'transferIncludesProxy', { names: tr.fromCoveredNames.join(', ') })}
+          <>
+            <div className="surface-card-body" style={{ paddingBottom: 0 }}>
+              <div className="security-notice-banner tone-danger" id="report-payment-security-banner" role="alert">
+                <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{t(lang, 'reportPaymentSecurityBanner')}</span>
+              </div>
+            </div>
+            <div className="transfer-list">
+              {report.transferRows.map((tr) => {
+                const safePaymeUrl = normalizeSafeHttpUrl(tr.toPaymeUrl);
+                return (
+                  <div key={tr.key} className={`transfer-row ${tr.isSettled ? 'settled' : ''}`}>
+                    <div>
+                      <div className="transfer-route">
+                        <span>{tr.fromName}</span>
+                        <ArrowRight size={16} style={{ color: 'var(--ink-400)' }} />
+                        <span>{tr.toName}</span>
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 5, alignItems: 'center' }}>
+                        <span className={`badge ${tr.type === 'payout' ? 'badge-ice' : 'badge-mint'}`}>
+                          {tr.type === 'collect'
+                            ? t(lang, 'transferCollect')
+                            : tr.type === 'payout'
+                              ? t(lang, 'transferPayout')
+                              : t(lang, 'transferDirect')}
+                        </span>
+                        {tr.type !== 'payout' && tr.fromCoveredNames?.length > 0 && (
+                          <span className="badge badge-ice badge-wrap">
+                            {t(lang, 'transferIncludesProxy', { names: tr.fromCoveredNames.join(', ') })}
+                          </span>
+                        )}
+                        {tr.toFpsId && (
+                          <button
+                            type="button"
+                            className="badge badge-neutral"
+                            style={{ cursor: 'pointer', border: '1px solid var(--border)' }}
+                            onClick={() => requestCopyFps(tr)}
+                          >
+                            <Copy size={11} />
+                            {copiedKey === `fps-${tr.key}`
+                              ? t(lang, 'copied')
+                              : `${t(lang, 'copyFps')}: ${tr.toFpsId}`}
+                          </button>
+                        )}
+                        {safePaymeUrl && (
+                          <button
+                            type="button"
+                            className="badge badge-danger"
+                            style={{ cursor: 'pointer' }}
+                            onClick={() => requestOpenPayme(tr, safePaymeUrl)}
+                          >
+                            <ExternalLink size={11} /> {t(lang, 'openPayMe')}
+                          </button>
+                        )}
+                      </div>
+                      {tr.toPaymentUpdatedAt && (tr.toFpsId || safePaymeUrl) && (
+                        <div className="payment-edited-note">
+                          {t(lang, 'paymentLastEditedMeta', {
+                            by: tr.toPaymentUpdatedBy || t(lang, 'deletedUnknownActor'),
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="transfer-right">
+                      <span className="transfer-amount num">
+                        {formatMoney(tr.amountMinor, baseCurrency)}
                       </span>
-                    )}
-                    {tr.toFpsId && (
                       <button
                         type="button"
-                        className="badge badge-neutral"
-                        style={{ cursor: 'pointer', border: '1px solid var(--border)' }}
-                        onClick={() => copyText(tr.toFpsId, `fps-${tr.key}`)}
+                        className={`btn btn-sm ${tr.isSettled ? 'btn-mint' : 'btn-secondary'}`}
+                        onClick={() => requestTogglePaid(tr)}
                       >
-                        <Copy size={11} />
-                        {copiedKey === `fps-${tr.key}`
-                          ? t(lang, 'copied')
-                          : `${t(lang, 'copyFps')}: ${tr.toFpsId}`}
+                        <Check size={14} />
+                        {tr.isSettled ? t(lang, 'markPaid') : t(lang, 'unmarkPaid')}
                       </button>
-                    )}
-                    {(() => {
-                      const safePaymeUrl = normalizeSafeHttpUrl(tr.toPaymeUrl);
-                      if (!safePaymeUrl) return null;
-                      return (
-                        <a
-                          className="badge badge-danger"
-                          href={safePaymeUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <ExternalLink size={11} /> {t(lang, 'openPayMe')}
-                        </a>
-                      );
-                    })()}
+                    </div>
                   </div>
-                </div>
-
-                <div className="transfer-right">
-                  <span className="transfer-amount num">
-                    {formatMoney(tr.amountMinor, baseCurrency)}
-                  </span>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${tr.isSettled ? 'btn-mint' : 'btn-secondary'}`}
-                    onClick={() => onToggleTransferSettled(tr.key, !tr.isSettled)}
-                  >
-                    <Check size={14} />
-                    {tr.isSettled ? t(lang, 'markPaid') : t(lang, 'unmarkPaid')}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
 
@@ -365,9 +592,10 @@ export default function ReportTab({
         <div className="surface-card-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <label className="checkbox-row">
             <input
+              id="chk-include-payinfo"
               type="checkbox"
               checked={includePayInfo}
-              onChange={(e) => setIncludePayInfo(e.target.checked)}
+              onChange={handleToggleIncludePay}
             />
             {t(lang, 'includePayInfo')}
           </label>
@@ -377,7 +605,7 @@ export default function ReportTab({
                 id="chk-include-snapshot"
                 type="checkbox"
                 checked={includeSnapshotBackup}
-                onChange={(e) => setIncludeSnapshotBackup(e.target.checked)}
+                onChange={handleToggleIncludeSnapshot}
               />
               {t(lang, 'includeSnapshotBackup')}
             </label>
@@ -393,6 +621,9 @@ export default function ReportTab({
               )
             )}
           </div>
+          {!includePayInfo && !includeSnapshotBackup && (
+            <p className="whatsapp-safe-note">{t(lang, 'whatsappSummarySafeNote')}</p>
+          )}
           <div className="report-actions-row">
             <button
               id="btn-copy-whatsapp"
@@ -424,6 +655,18 @@ export default function ReportTab({
           </div>
         </div>
       </div>
+
+      <ConfirmWarningModal
+        open={Boolean(confirmDialog)}
+        lang={lang}
+        tone={confirmDialog?.tone || 'warning'}
+        title={confirmDialog?.title || ''}
+        summaryLines={confirmDialog?.summaryLines || []}
+        warnings={confirmDialog?.warnings || []}
+        confirmLabel={confirmDialog?.confirmLabel}
+        onConfirm={confirmDialog?.onConfirm}
+        onCancel={() => setConfirmDialog(null)}
+      />
     </div>
   );
 }

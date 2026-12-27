@@ -155,8 +155,18 @@ export default function SyncStatusModal({
           </div>
 
           <div className="app-version-caption num">
-            SplitLedger · build {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}
-            {typeof __APP_BUILD_TIME__ !== 'undefined' && __APP_BUILD_TIME__ ? ` · ${__APP_BUILD_TIME__}` : ''}
+            <span>
+              SplitLedger · build {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}
+              {typeof __APP_BUILD_TIME__ !== 'undefined' && __APP_BUILD_TIME__ ? ` · ${__APP_BUILD_TIME__}` : ''}
+            </span>
+            <a
+              className="version-changelog-link"
+              href="https://github.com/a77664499/Expense-Split/blob/splitledger-v2/CHANGELOG.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t(lang, 'changelogLink')}
+            </a>
           </div>
         </div>
 

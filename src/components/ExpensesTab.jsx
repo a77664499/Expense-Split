@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Plus, ReceiptText, RotateCcw, StickyNote, Trash2, Users } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { formatMoney } from '../core/currencies.js';
+import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
 function formatWeight(w) {
   const num = Number(w);
@@ -213,6 +214,7 @@ export default function ExpensesTab({
   onEmptyTrash,
 }) {
   const [trashOpen, setTrashOpen] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState(null);
   const baseCurrency = report.summary.baseCurrency;
   const rows = [...report.expenseRows].sort(
     (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
@@ -452,7 +454,25 @@ export default function ExpensesTab({
                           id={`btn-restore-${item.id}`}
                           type="button"
                           className="btn btn-soft btn-sm"
-                          onClick={() => onRestoreExpense && onRestoreExpense(item)}
+                          onClick={() =>
+                            setConfirmDialog({
+                              tone: 'warning',
+                              title: t(lang, 'confirmRestoreExpenseTitle'),
+                              summaryLines: [
+                                { label: t(lang, 'colExpense'), value: item.description },
+                                {
+                                  label: t(lang, 'colAmount'),
+                                  value: formatMoney(item.originalAmountMinor, item.originalCurrency),
+                                },
+                              ],
+                              warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+                              confirmLabel: t(lang, 'restoreBtn'),
+                              onConfirm: () => {
+                                setConfirmDialog(null);
+                                onRestoreExpense && onRestoreExpense(item);
+                              },
+                            })
+                          }
                         >
                           <RotateCcw size={13} />
                           {t(lang, 'restoreBtn')}
@@ -461,11 +481,28 @@ export default function ExpensesTab({
                           id={`btn-purge-${item.id}`}
                           type="button"
                           className="btn btn-danger btn-sm"
-                          onClick={() => {
-                            if (window.confirm(t(lang, 'purgeConfirm', { desc: item.description }))) {
-                              onPurgeExpense && onPurgeExpense(item);
-                            }
-                          }}
+                          onClick={() =>
+                            setConfirmDialog({
+                              tone: 'danger',
+                              title: t(lang, 'confirmPurgeExpenseTitle'),
+                              summaryLines: [
+                                { label: t(lang, 'colExpense'), value: item.description },
+                                {
+                                  label: t(lang, 'colAmount'),
+                                  value: formatMoney(item.originalAmountMinor, item.originalCurrency),
+                                },
+                              ],
+                              warnings: [
+                                t(lang, 'purgeConfirm', { desc: item.description }),
+                                t(lang, 'warnUnverifiedIdentity'),
+                              ],
+                              confirmLabel: t(lang, 'purgeBtn'),
+                              onConfirm: () => {
+                                setConfirmDialog(null);
+                                onPurgeExpense && onPurgeExpense(item);
+                              },
+                            })
+                          }
                         >
                           <Trash2 size={13} />
                           {t(lang, 'purgeBtn')}
@@ -480,11 +517,24 @@ export default function ExpensesTab({
                   id="btn-empty-trash"
                   type="button"
                   className="btn btn-danger btn-sm"
-                  onClick={() => {
-                    if (window.confirm(t(lang, 'emptyTrashConfirm', { n: deletedExpenses.length }))) {
-                      onEmptyTrash && onEmptyTrash();
-                    }
-                  }}
+                  onClick={() =>
+                    setConfirmDialog({
+                      tone: 'danger',
+                      title: t(lang, 'confirmEmptyTrashTitle'),
+                      summaryLines: [
+                        { label: t(lang, 'trashTitle'), value: String(deletedExpenses.length) },
+                      ],
+                      warnings: [
+                        t(lang, 'emptyTrashConfirm', { n: deletedExpenses.length }),
+                        t(lang, 'warnUnverifiedIdentity'),
+                      ],
+                      confirmLabel: t(lang, 'emptyTrashBtn'),
+                      onConfirm: () => {
+                        setConfirmDialog(null);
+                        onEmptyTrash && onEmptyTrash();
+                      },
+                    })
+                  }
                 >
                   <Trash2 size={13} />
                   {t(lang, 'emptyTrashBtn')}
@@ -504,6 +554,18 @@ export default function ExpensesTab({
         <Plus size={19} />
         {t(lang, 'addExpense')}
       </button>
+
+      <ConfirmWarningModal
+        open={Boolean(confirmDialog)}
+        lang={lang}
+        tone={confirmDialog?.tone || 'warning'}
+        title={confirmDialog?.title || ''}
+        summaryLines={confirmDialog?.summaryLines || []}
+        warnings={confirmDialog?.warnings || []}
+        confirmLabel={confirmDialog?.confirmLabel}
+        onConfirm={confirmDialog?.onConfirm}
+        onCancel={() => setConfirmDialog(null)}
+      />
     </div>
   );
 }

@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   Trash2,
   Users,
   X,
@@ -24,18 +25,21 @@ import {
 import { validateProxyRules } from '../core/calculator.js';
 import { buildQuickSelectGroups } from '../core/groups.js';
 import { normalizeSafeHttpUrl } from '../core/utils.js';
+import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
-function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, onMemberError }) {
+function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, onMemberError, onRequestConfirm }) {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(person.name || '');
 
   const [fpsDraft, setFpsDraft] = useState(person.fpsId || '');
   const [fpsFocused, setFpsFocused] = useState(false);
   const [fpsDirty, setFpsDirty] = useState(false);
+  const [fpsPending, setFpsPending] = useState(false);
 
   const [paymeDraft, setPaymeDraft] = useState(person.paymeUrl || '');
   const [paymeFocused, setPaymeFocused] = useState(false);
   const [paymeDirty, setPaymeDirty] = useState(false);
+  const [paymePending, setPaymePending] = useState(false);
 
   useEffect(() => {
     if (!editingName) {
@@ -44,18 +48,18 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
   }, [person.name, editingName]);
 
   useEffect(() => {
-    if (!fpsFocused) {
+    if (!fpsFocused && !fpsPending) {
       setFpsDraft(person.fpsId || '');
       setFpsDirty(false);
     }
-  }, [person.fpsId, fpsFocused]);
+  }, [person.fpsId, fpsFocused, fpsPending]);
 
   useEffect(() => {
-    if (!paymeFocused) {
+    if (!paymeFocused && !paymePending) {
       setPaymeDraft(person.paymeUrl || '');
       setPaymeDirty(false);
     }
-  }, [person.paymeUrl, paymeFocused]);
+  }, [person.paymeUrl, paymeFocused, paymePending]);
 
   const commitRename = () => {
     const clean = nameDraft.trim();
@@ -68,10 +72,21 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
       return;
     }
     onMemberError('');
-    if (clean !== person.name) {
-      onUpdatePerson({ ...person, name: clean });
+    if (clean === person.name) {
+      setEditingName(false);
+      return;
     }
-    setEditingName(false);
+    onRequestConfirm({
+      tone: 'warning',
+      title: t(lang, 'confirmRenameMemberTitle'),
+      summaryLines: [{ label: t(lang, 'colPerson'), value: `${person.name} → ${clean}` }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmSave'),
+      onConfirm: () => {
+        onUpdatePerson({ ...person, name: clean });
+        setEditingName(false);
+      },
+    });
   };
 
   const cancelRename = () => {
@@ -85,9 +100,35 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
     if (!fpsDirty) return;
     const clean = fpsDraft.trim();
     setFpsDirty(false);
-    if (clean !== (person.fpsId || '')) {
-      onUpdatePerson({ ...person, fpsId: clean });
-    }
+    const oldVal = person.fpsId || '';
+    if (clean === oldVal) return;
+
+    setFpsPending(true);
+    onRequestConfirm({
+      tone: 'danger',
+      title: t(lang, 'confirmPaymentChangeTitle'),
+      summaryLines: [
+        { label: t(lang, 'colPerson'), value: person.name },
+        {
+          label: 'FPS',
+          value: `${oldVal || t(lang, 'paymentEmptyValue')} → ${clean || t(lang, 'paymentEmptyValue')}`,
+        },
+      ],
+      warnings: [
+        t(lang, 'warnPaymentTamper'),
+        t(lang, 'warnVerifyPaymentDirect'),
+        t(lang, 'warnUnverifiedIdentity'),
+      ],
+      confirmLabel: t(lang, 'confirmSave'),
+      onConfirm: () => {
+        setFpsPending(false);
+        onUpdatePerson({ ...person, fpsId: clean });
+      },
+      onCancel: () => {
+        setFpsPending(false);
+        setFpsDraft(oldVal);
+      },
+    });
   };
 
   const handlePaymeBlur = () => {
@@ -95,24 +136,71 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
     if (!paymeDirty) return;
     const trimmed = paymeDraft.trim();
     setPaymeDirty(false);
+    const oldVal = person.paymeUrl || '';
     if (!trimmed) {
       onMemberError('');
-      if ((person.paymeUrl || '') !== '') {
-        onUpdatePerson({ ...person, paymeUrl: '' });
-      }
+      if (oldVal === '') return;
+      setPaymePending(true);
+      onRequestConfirm({
+        tone: 'danger',
+        title: t(lang, 'confirmPaymentChangeTitle'),
+        summaryLines: [
+          { label: t(lang, 'colPerson'), value: person.name },
+          { label: 'PayMe', value: `${oldVal} → ${t(lang, 'paymentEmptyValue')}` },
+        ],
+        warnings: [
+          t(lang, 'warnPaymentTamper'),
+          t(lang, 'warnVerifyPaymentDirect'),
+          t(lang, 'warnUnverifiedIdentity'),
+        ],
+        confirmLabel: t(lang, 'confirmSave'),
+        onConfirm: () => {
+          setPaymePending(false);
+          onUpdatePerson({ ...person, paymeUrl: '' });
+        },
+        onCancel: () => {
+          setPaymePending(false);
+          setPaymeDraft(oldVal);
+        },
+      });
       return;
     }
     const normalized = normalizeSafeHttpUrl(trimmed);
     if (!normalized) {
       onMemberError(t(lang, 'paymeInvalidError'));
-      setPaymeDraft(person.paymeUrl || '');
+      setPaymeDraft(oldVal);
       return;
     }
     onMemberError('');
     setPaymeDraft(normalized);
-    if (normalized !== (person.paymeUrl || '')) {
-      onUpdatePerson({ ...person, paymeUrl: normalized });
-    }
+    if (normalized === oldVal) return;
+
+    setPaymePending(true);
+    onRequestConfirm({
+      tone: 'danger',
+      title: t(lang, 'confirmPaymentChangeTitle'),
+      summaryLines: [
+        { label: t(lang, 'colPerson'), value: person.name },
+        {
+          label: 'PayMe',
+          value: `${oldVal || t(lang, 'paymentEmptyValue')} → ${normalized}`,
+        },
+      ],
+      warnings: [
+        t(lang, 'warnPaymentTamper'),
+        t(lang, 'warnVerifyPaymentDirect'),
+        t(lang, 'warnUnverifiedIdentity'),
+      ],
+      confirmLabel: t(lang, 'confirmSave'),
+      onConfirm: () => {
+        setPaymePending(false);
+        onUpdatePerson({ ...person, paymeUrl: normalized });
+      },
+      onCancel: () => {
+        setPaymePending(false);
+        setPaymeDraft(oldVal);
+      },
+    });
   };
 
   return (
@@ -186,7 +274,24 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
           className={`child-role-toggle ${person.isChild ? 'is-child' : ''}`}
           aria-pressed={Boolean(person.isChild)}
           title={t(lang, 'toggleChildRoleTitle')}
-          onClick={() => onUpdatePerson({ ...person, isChild: !person.isChild })}
+          onClick={() => {
+            const nextIsChild = !person.isChild;
+            onRequestConfirm({
+              tone: 'warning',
+              title: t(lang, 'confirmToggleChildTitle'),
+              summaryLines: [
+                {
+                  label: person.name,
+                  value: `${person.isChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')} → ${
+                    nextIsChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')
+                  }`,
+                },
+              ],
+              warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+              confirmLabel: t(lang, 'confirmSave'),
+              onConfirm: () => onUpdatePerson({ ...person, isChild: nextIsChild }),
+            });
+          }}
         >
           {person.isChild && <Baby size={12} />}
           <span>{person.isChild ? t(lang, 'roleChildBadge') : t(lang, 'roleAdultBadge')}</span>
@@ -252,27 +357,44 @@ function MemberRow({ person, people, lang, onUpdatePerson, onTryRemoveMember, on
   );
 }
 
-function FxRateInput({ code, rate, onSetFxRate }) {
+function FxRateInput({ code, rate, lang, onSetFxRate, onRequestConfirm }) {
   const [draft, setDraft] = useState(rate != null ? String(rate) : '');
   const [focused, setFocused] = useState(false);
+  const [pending, setPending] = useState(false);
 
   useEffect(() => {
-    if (!focused) {
+    if (!focused && !pending) {
       setDraft(rate != null ? String(rate) : '');
     }
-  }, [rate, focused]);
+  }, [rate, focused, pending]);
 
   const commitRate = () => {
     setFocused(false);
     const trimmed = draft.trim();
     const val = Number(trimmed);
+    const oldStr = rate != null ? String(rate) : '';
     if (trimmed !== '' && Number.isFinite(val) && val > 0) {
       setDraft(String(val));
       if (Math.abs(val - Number(rate || 0)) > 1e-12) {
-        onSetFxRate(code, val);
+        setPending(true);
+        onRequestConfirm({
+          tone: 'warning',
+          title: t(lang, 'confirmFxChangeTitle'),
+          summaryLines: [{ label: code, value: `${oldStr || '—'} → ${val}` }],
+          warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+          confirmLabel: t(lang, 'confirmSave'),
+          onConfirm: () => {
+            setPending(false);
+            onSetFxRate(code, val);
+          },
+          onCancel: () => {
+            setPending(false);
+            setDraft(oldStr);
+          },
+        });
       }
     } else {
-      setDraft(rate != null ? String(rate) : '');
+      setDraft(oldStr);
     }
   };
 
@@ -336,6 +458,11 @@ export default function PeopleFxTab({
   const [fetchingFx, setFetchingFx] = useState(false);
   const [fxNotice, setFxNotice] = useState('');
   const [showAudit, setShowAudit] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState(null);
+
+  const requestConfirm = (cfg) => {
+    setConfirmDialog(cfg);
+  };
 
   const baseCurrency = model.activity.baseCurrency || 'HKD';
   const people = model.people || [];
@@ -401,8 +528,17 @@ export default function PeopleFxTab({
       return;
     }
     setMemberError('');
-    onAddPerson(clean);
-    setNewName('');
+    requestConfirm({
+      tone: 'warning',
+      title: t(lang, 'confirmAddMemberTitle'),
+      summaryLines: [{ label: t(lang, 'colPerson'), value: clean }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmSave'),
+      onConfirm: () => {
+        onAddPerson(clean);
+        setNewName('');
+      },
+    });
   };
 
   const handleTryRemoveMember = (person) => {
@@ -418,7 +554,14 @@ export default function PeopleFxTab({
       return;
     }
     setMemberError('');
-    onRemovePerson(person.id);
+    requestConfirm({
+      tone: 'danger',
+      title: t(lang, 'confirmRemoveMemberTitle'),
+      summaryLines: [{ label: t(lang, 'colPerson'), value: person.name }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmDelete'),
+      onConfirm: () => onRemovePerson(person.id),
+    });
   };
 
   const applyProxyGroup = (payerId, nextCoveredIds) => {
@@ -489,13 +632,32 @@ export default function PeopleFxTab({
     const nextRules = buildCandidateRules(proxyPayerId, selectedCoveredIds);
     try {
       validateProxyRules(people, nextRules);
-      setProxyError('');
-      applyProxyGroup(proxyPayerId, selectedCoveredIds);
-      setProxyPayerId('');
-      setSelectedCoveredIds([]);
     } catch {
       setProxyError(t(lang, 'proxyCycleError'));
+      return;
     }
+    const payerName = namesMap.get(proxyPayerId) || proxyPayerId;
+    const coveredNames = selectedCoveredIds.map((id) => namesMap.get(id) || id);
+    const isClearing = selectedCoveredIds.length === 0;
+    requestConfirm({
+      tone: isClearing ? 'danger' : 'warning',
+      title: isClearing ? t(lang, 'confirmProxyRemoveTitle') : t(lang, 'confirmProxyChangeTitle'),
+      summaryLines: [
+        { label: t(lang, 'proxyPayerLabel'), value: payerName },
+        {
+          label: t(lang, 'coveredPersonLabel'),
+          value: coveredNames.length ? coveredNames.join(', ') : t(lang, 'paymentEmptyValue'),
+        },
+      ],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: isClearing ? t(lang, 'confirmDelete') : t(lang, 'confirmSave'),
+      onConfirm: () => {
+        setProxyError('');
+        applyProxyGroup(proxyPayerId, selectedCoveredIds);
+        setProxyPayerId('');
+        setSelectedCoveredIds([]);
+      },
+    });
   };
 
   const handleEditGroup = (payerId) => {
@@ -504,21 +666,41 @@ export default function PeopleFxTab({
   };
 
   const handleRemoveSingleCovered = (coveredId) => {
-    onRemoveProxy(coveredId);
-    setSelectedCoveredIds((prev) => prev.filter((id) => id !== coveredId));
-    setProxyError('');
+    const coveredName = namesMap.get(coveredId) || coveredId;
+    requestConfirm({
+      tone: 'danger',
+      title: t(lang, 'confirmProxyRemoveTitle'),
+      summaryLines: [{ label: t(lang, 'coveredPersonLabel'), value: coveredName }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmDelete'),
+      onConfirm: () => {
+        onRemoveProxy(coveredId);
+        setSelectedCoveredIds((prev) => prev.filter((id) => id !== coveredId));
+        setProxyError('');
+      },
+    });
   };
 
   const handleRemoveGroup = (payerId) => {
-    deleteProxyGroup(payerId);
-    if (proxyPayerId === payerId) {
-      setProxyPayerId('');
-      setSelectedCoveredIds([]);
-    }
-    if (switchingPayerId === payerId) {
-      setSwitchingPayerId('');
-    }
-    setProxyError('');
+    const payerName = namesMap.get(payerId) || payerId;
+    requestConfirm({
+      tone: 'danger',
+      title: t(lang, 'confirmProxyRemoveTitle'),
+      summaryLines: [{ label: t(lang, 'proxyPayerLabel'), value: payerName }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmDelete'),
+      onConfirm: () => {
+        deleteProxyGroup(payerId);
+        if (proxyPayerId === payerId) {
+          setProxyPayerId('');
+          setSelectedCoveredIds([]);
+        }
+        if (switchingPayerId === payerId) {
+          setSwitchingPayerId('');
+        }
+        setProxyError('');
+      },
+    });
   };
 
   const canTransferPayer = (oldPayerId, newPayerId) => {
@@ -549,29 +731,40 @@ export default function PeopleFxTab({
       setProxyError(t(lang, 'proxyCycleError'));
       return;
     }
-    const oldCovered = existingCoveredByPayer.get(oldPayerId) || [];
-    const transferredCovered = [...new Set([oldPayerId, ...oldCovered.filter((id) => id !== newPayerId)])];
-    const existingNewPayerCovered = existingCoveredByPayer.get(newPayerId) || [];
-    const ok = onTransferProxyPayer
-      ? onTransferProxyPayer(oldPayerId, newPayerId) !== false
-      : (() => {
-          applyProxyGroup(oldPayerId, []);
-          applyProxyGroup(newPayerId, [...new Set([...existingNewPayerCovered, ...transferredCovered])]);
-          return true;
-        })();
-    if (!ok) {
-      setProxyError(t(lang, 'proxyCycleError'));
-      return;
-    }
-    setSwitchingPayerId('');
-    setProxyError('');
-    if (keepEditingNewPayer) {
-      setProxyPayerId(newPayerId);
-      setSelectedCoveredIds([...new Set([...existingNewPayerCovered, ...transferredCovered])]);
-    } else if (proxyPayerId === oldPayerId || proxyPayerId === newPayerId) {
-      setProxyPayerId('');
-      setSelectedCoveredIds([]);
-    }
+    const oldName = namesMap.get(oldPayerId) || oldPayerId;
+    const newName = namesMap.get(newPayerId) || newPayerId;
+    requestConfirm({
+      tone: 'warning',
+      title: t(lang, 'confirmProxySwitchTitle'),
+      summaryLines: [{ label: t(lang, 'proxyPayerLabel'), value: `${oldName} → ${newName}` }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmProceed'),
+      onConfirm: () => {
+        const oldCovered = existingCoveredByPayer.get(oldPayerId) || [];
+        const transferredCovered = [...new Set([oldPayerId, ...oldCovered.filter((id) => id !== newPayerId)])];
+        const existingNewPayerCovered = existingCoveredByPayer.get(newPayerId) || [];
+        const ok = onTransferProxyPayer
+          ? onTransferProxyPayer(oldPayerId, newPayerId) !== false
+          : (() => {
+              applyProxyGroup(oldPayerId, []);
+              applyProxyGroup(newPayerId, [...new Set([...existingNewPayerCovered, ...transferredCovered])]);
+              return true;
+            })();
+        if (!ok) {
+          setProxyError(t(lang, 'proxyCycleError'));
+          return;
+        }
+        setSwitchingPayerId('');
+        setProxyError('');
+        if (keepEditingNewPayer) {
+          setProxyPayerId(newPayerId);
+          setSelectedCoveredIds([...new Set([...existingNewPayerCovered, ...transferredCovered])]);
+        } else if (proxyPayerId === oldPayerId || proxyPayerId === newPayerId) {
+          setProxyPayerId('');
+          setSelectedCoveredIds([]);
+        }
+      },
+    });
   };
 
   const { familyGroups, customGroups } = useMemo(() => {
@@ -602,15 +795,28 @@ export default function PeopleFxTab({
       setGroupError(t(lang, 'groupMinMembersErr'));
       return;
     }
-    if (onSaveGroup) {
-      onSaveGroup({
-        id: editingGroupId || undefined,
-        name: cleanName,
-        memberIds: groupMemberIds,
-        linkedProxyPayerId: '',
-      });
-    }
-    resetGroupForm();
+    const memberNames = groupMemberIds.map((id) => namesMap.get(id) || id);
+    requestConfirm({
+      tone: 'warning',
+      title: t(lang, 'confirmGroupChangeTitle'),
+      summaryLines: [
+        { label: t(lang, 'groupNameLabel'), value: cleanName },
+        { label: t(lang, 'colParticipants'), value: memberNames.join(', ') },
+      ],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmSave'),
+      onConfirm: () => {
+        if (onSaveGroup) {
+          onSaveGroup({
+            id: editingGroupId || undefined,
+            name: cleanName,
+            memberIds: groupMemberIds,
+            linkedProxyPayerId: '',
+          });
+        }
+        resetGroupForm();
+      },
+    });
   };
 
   const handleEditCustomGroup = (grp) => {
@@ -622,15 +828,25 @@ export default function PeopleFxTab({
   };
 
   const handleDeleteCustomGroup = (grpId) => {
-    if (onRemoveGroup) {
-      onRemoveGroup(grpId);
-    }
-    if (editingGroupId === grpId) {
-      resetGroupForm();
-    }
+    const target = customGroups.find((g) => g.id === grpId);
+    requestConfirm({
+      tone: 'danger',
+      title: t(lang, 'confirmGroupDeleteTitle'),
+      summaryLines: [{ label: t(lang, 'groupNameLabel'), value: target?.name || grpId }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmDelete'),
+      onConfirm: () => {
+        if (onRemoveGroup) {
+          onRemoveGroup(grpId);
+        }
+        if (editingGroupId === grpId) {
+          resetGroupForm();
+        }
+      },
+    });
   };
 
-  const handleFetchLive = async () => {
+  const performFetchLive = async () => {
     setFetchingFx(true);
     setFxNotice('');
     try {
@@ -644,9 +860,31 @@ export default function PeopleFxTab({
     }
   };
 
+  const handleFetchLive = () => {
+    requestConfirm({
+      tone: 'warning',
+      title: t(lang, 'confirmFetchFxTitle'),
+      summaryLines: [{ label: t(lang, 'summaryCurrency'), value: baseCurrency }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmProceed'),
+      onConfirm: () => {
+        performFetchLive();
+      },
+    });
+  };
+
   const handleResetDefaults = () => {
-    onBatchSetFxRates(getDefaultRatesForBase(baseCurrency));
-    setFxNotice('');
+    requestConfirm({
+      tone: 'warning',
+      title: t(lang, 'confirmResetFxTitle'),
+      summaryLines: [{ label: t(lang, 'summaryCurrency'), value: baseCurrency }],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmProceed'),
+      onConfirm: () => {
+        onBatchSetFxRates(getDefaultRatesForBase(baseCurrency));
+        setFxNotice('');
+      },
+    });
   };
 
   const usedCurrencies = new Set(
@@ -667,6 +905,10 @@ export default function PeopleFxTab({
           <span className="badge badge-mint num">{people.length}</span>
         </div>
         <div className="surface-card-body">
+          <div className="security-notice-banner tone-danger" id="members-payment-warning" role="alert" style={{ marginBottom: 14 }}>
+            <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            <span>{t(lang, 'membersPaymentWarning')}</span>
+          </div>
           <form className="inline-add-form" onSubmit={handleAddMember}>
             <input
               id="input-new-member"
@@ -696,6 +938,7 @@ export default function PeopleFxTab({
                 onUpdatePerson={onUpdatePerson}
                 onTryRemoveMember={handleTryRemoveMember}
                 onMemberError={setMemberError}
+                onRequestConfirm={requestConfirm}
               />
             ))}
           </div>
@@ -1201,7 +1444,18 @@ export default function PeopleFxTab({
                 id="select-base-currency"
                 className="select input-sm"
                 value={baseCurrency}
-                onChange={(e) => onChangeBaseCurrency(e.target.value)}
+                onChange={(e) => {
+                  const nextBase = e.target.value;
+                  if (nextBase === baseCurrency) return;
+                  requestConfirm({
+                    tone: 'warning',
+                    title: t(lang, 'confirmBaseCurrencyTitle'),
+                    summaryLines: [{ label: t(lang, 'summaryCurrency'), value: `${baseCurrency} → ${nextBase}` }],
+                    warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+                    confirmLabel: t(lang, 'confirmProceed'),
+                    onConfirm: () => onChangeBaseCurrency(nextBase),
+                  });
+                }}
               >
                 {CURRENCY_LIST.map((code) => {
                   const m = getCurrencyMeta(code);
@@ -1264,7 +1518,9 @@ export default function PeopleFxTab({
                   <FxRateInput
                     code={code}
                     rate={model.fxRates?.[code]}
+                    lang={lang}
                     onSetFxRate={onSetFxRate}
+                    onRequestConfirm={requestConfirm}
                   />
                 </div>
               );
@@ -1276,6 +1532,7 @@ export default function PeopleFxTab({
       {/* Collapsible Audit Log */}
       <div className="surface-card">
         <button
+          id="btn-toggle-audit"
           type="button"
           className="surface-card-header"
           style={{ width: '100%', textAlign: 'left' }}
@@ -1286,6 +1543,9 @@ export default function PeopleFxTab({
         </button>
         {showAudit && (
           <div className="surface-card-body">
+            <p className="audit-unverified-note" id="audit-unverified-note">
+              {t(lang, 'auditUnverifiedNotice')}
+            </p>
             {(!model.auditLog || model.auditLog.length === 0) ? (
               <p style={{ margin: 0, fontSize: 13, color: 'var(--ink-400)' }}>
                 {t(lang, 'auditEmpty')}
@@ -1293,7 +1553,10 @@ export default function PeopleFxTab({
             ) : (
               <div className="audit-list">
                 {model.auditLog.slice(0, 20).map((entry) => (
-                  <div key={entry.id} className="audit-item">
+                  <div
+                    key={entry.id}
+                    className={`audit-item ${entry.action === 'UPDATE_PAYMENT_INFO' ? 'is-sensitive' : ''}`}
+                  >
                     <span>
                       <strong>{entry.action}</strong>
                       {entry.detail ? ` — ${entry.detail}` : ''}
@@ -1309,6 +1572,26 @@ export default function PeopleFxTab({
           </div>
         )}
       </div>
+
+      <ConfirmWarningModal
+        open={Boolean(confirmDialog)}
+        lang={lang}
+        tone={confirmDialog?.tone || 'warning'}
+        title={confirmDialog?.title || ''}
+        summaryLines={confirmDialog?.summaryLines || []}
+        warnings={confirmDialog?.warnings || []}
+        confirmLabel={confirmDialog?.confirmLabel}
+        onConfirm={() => {
+          const fn = confirmDialog?.onConfirm;
+          setConfirmDialog(null);
+          fn?.();
+        }}
+        onCancel={() => {
+          const fn = confirmDialog?.onCancel;
+          setConfirmDialog(null);
+          fn?.();
+        }}
+      />
     </div>
   );
 }

@@ -34,9 +34,22 @@ function stampServiceWorkerPlugin() {
   };
 }
 
+function relaxDevCspPlugin() {
+  return {
+    name: 'relax-dev-csp',
+    apply: 'serve',
+    transformIndexHtml(html) {
+      return html.replace(
+        /content="default-src 'self';[^"]*"/,
+        'content="default-src \'self\'; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\'; style-src \'self\' \'unsafe-inline\' https://fonts.googleapis.com; font-src \'self\' https://fonts.gstatic.com; img-src \'self\' data: blob:; connect-src \'self\' ws: wss: http: https:; worker-src \'self\'; manifest-src \'self\'; object-src \'none\'; base-uri \'self\'; form-action \'self\'"',
+      );
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [react(), stampServiceWorkerPlugin()],
+  plugins: [relaxDevCspPlugin(), react(), stampServiceWorkerPlugin()],
   define: {
     __APP_VERSION__: JSON.stringify(BUILD_SHA),
     __APP_BUILD_TIME__: JSON.stringify(BUILD_TIME),

@@ -2772,6 +2772,221 @@
   animation: spin360 1.2s linear infinite;
 }
 
+/* ============================================
+   Security Hardening Modals & Warning Banners
+   ============================================ */
+.confirm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 29, 44, 0.62);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.confirm-modal-panel {
+  width: 100%;
+  max-width: 460px;
+  max-height: 86dvh;
+  background: var(--surface);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 20px 50px rgba(10, 22, 36, 0.34);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: fadeSlideUp 0.16s ease-out both;
+}
+
+.confirm-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.confirm-modal-header.tone-warning {
+  background: #fff7e6;
+  color: #8a4b00;
+  border-bottom-color: #f3d28f;
+}
+
+.confirm-modal-header.tone-danger {
+  background: #fef1f1;
+  color: #9e1f1f;
+  border-bottom-color: #f2c0c0;
+}
+
+.confirm-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.confirm-modal-title-wrap h2 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.confirm-modal-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: currentColor;
+  background: rgba(0, 0, 0, 0.06);
+  flex-shrink: 0;
+}
+
+.confirm-modal-close-btn:hover {
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.confirm-modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.confirm-summary-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.confirm-summary-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.confirm-summary-label {
+  color: var(--ink-600);
+  flex-shrink: 0;
+}
+
+.confirm-summary-value {
+  font-weight: 700;
+  color: var(--navy-900);
+  text-align: right;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.confirm-summary-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--navy-900);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.confirm-warning-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--ink-700);
+}
+
+.confirm-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid #e8eef4;
+  background: var(--surface);
+  flex-wrap: wrap;
+}
+
+.security-notice-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 1.48;
+  font-weight: 500;
+}
+
+.security-notice-banner.tone-warning {
+  background: #fff8ea;
+  border: 1px solid #f0cf86;
+  color: #7c4300;
+}
+
+.security-notice-banner.tone-danger {
+  background: #fef2f2;
+  border: 1px solid #f0baba;
+  color: #961e1e;
+}
+
+.audit-unverified-note {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: #fff8ea;
+  border: 1px solid #f0cf86;
+  color: #7c4300;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.audit-item.is-sensitive {
+  background: #fff7e6;
+  border-left: 3px solid #d97706;
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+
+.payment-edited-note {
+  font-size: 11px;
+  color: #8a4b00;
+  margin-top: 3px;
+}
+
+.whatsapp-safe-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-600);
+}
+
+.version-changelog-link {
+  color: var(--navy-700);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+.version-changelog-link:hover {
+  color: var(--navy-900);
+}
+
 
 
 

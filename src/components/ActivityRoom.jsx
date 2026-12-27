@@ -46,6 +46,7 @@ import ReportTab from './ReportTab.jsx';
 import PeopleFxTab from './PeopleFxTab.jsx';
 import ShareModal from './ShareModal.jsx';
 import SyncStatusModal from './SyncStatusModal.jsx';
+import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
 const IN_APP_BANNER_KEY = 'splitledger_dismiss_inapp_v1';
 
@@ -79,6 +80,7 @@ export default function ActivityRoom({
   const [metaNameDraft, setMetaNameDraft] = useState('');
   const [metaDateDraft, setMetaDateDraft] = useState('');
   const [toast, setToast] = useState(null);
+  const [confirmDialog, setConfirmDialog] = useState(null);
 
   const inApp = useMemo(() => detectInAppBrowser(), []);
 
@@ -223,13 +225,23 @@ export default function ActivityRoom({
   }, [isOfflinePending]);
 
   const handleBackClick = () => {
-    if (isOfflinePending && !window.confirm(t(lang, 'leaveUnsyncedConfirm'))) {
+    if (isOfflinePending) {
+      setConfirmDialog({
+        tone: 'warning',
+        title: t(lang, 'confirmLeaveUnsyncedTitle'),
+        warnings: [t(lang, 'leaveUnsyncedConfirm')],
+        confirmLabel: t(lang, 'confirmProceed'),
+        onConfirm: () => {
+          setConfirmDialog(null);
+          onBackToLobby();
+        },
+      });
       return;
     }
     onBackToLobby();
   };
 
-  const handleQuickCopySnapshot = async () => {
+  const performQuickCopySnapshot = async () => {
     const base = `${window.location.origin}${window.location.pathname}`;
     let urlToCopy = `${base}${buildRoomHash(roomId, secretKey)}`;
     try {
@@ -253,6 +265,24 @@ export default function ActivityRoom({
     setSnapshotCopied(true);
     showToast(t(lang, 'copied'), null, 2000);
     setTimeout(() => setSnapshotCopied(false), 2000);
+  };
+
+  const handleQuickCopySnapshot = () => {
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmCopySnapLinkTitle'),
+      summaryLines: [{ label: t(lang, 'summaryActivity'), value: model.activity.name }],
+      warnings: [
+        t(lang, 'warnSnapshotContainsAll'),
+        t(lang, 'warnLinkFullPower'),
+        t(lang, 'warnUnverifiedIdentity'),
+      ],
+      confirmLabel: t(lang, 'confirmCopy'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        performQuickCopySnapshot();
+      },
+    });
   };
 
   const syncClass =
@@ -294,9 +324,23 @@ export default function ActivityRoom({
 
   const handleSaveMeta = (e) => {
     e.preventDefault();
-    if (!metaNameDraft.trim()) return;
-    updateActivityMeta(doc, { name: metaNameDraft.trim(), date: metaDateDraft }, actorName);
-    setMetaEditOpen(false);
+    const clean = metaNameDraft.trim();
+    if (!clean) return;
+    setConfirmDialog({
+      tone: 'warning',
+      title: t(lang, 'confirmSaveMetaTitle'),
+      summaryLines: [
+        { label: t(lang, 'activityNameLabel'), value: clean },
+        { label: t(lang, 'activityDateLabel'), value: metaDateDraft },
+      ],
+      warnings: [t(lang, 'warnSyncToAll'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmSave'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        updateActivityMeta(doc, { name: clean, date: metaDateDraft }, actorName);
+        setMetaEditOpen(false);
+      },
+    });
   };
 
   return (
@@ -538,7 +582,9 @@ export default function ActivityRoom({
                   secretKey={secretKey}
                   onChangeMode={(mode) => updateActivityMeta(doc, { settlementMode: mode }, actorName)}
                   onChangeCoordinator={(id) => updateActivityMeta(doc, { coordinatorPersonId: id }, actorName)}
-                  onToggleTransferSettled={(key, paid) => toggleTransferSettled(doc, key, paid, actorName)}
+                  onToggleTransferSettled={(key, paid, detail) =>
+                    toggleTransferSettled(doc, key, paid, actorName, detail)
+                  }
                 />
               )}
 
@@ -761,6 +807,18 @@ export default function ActivityRoom({
           )}
         </div>
       )}
+
+      <ConfirmWarningModal
+        open={Boolean(confirmDialog)}
+        lang={lang}
+        tone={confirmDialog?.tone || 'warning'}
+        title={confirmDialog?.title || ''}
+        summaryLines={confirmDialog?.summaryLines || []}
+        warnings={confirmDialog?.warnings || []}
+        confirmLabel={confirmDialog?.confirmLabel}
+        onConfirm={confirmDialog?.onConfirm}
+        onCancel={() => setConfirmDialog(null)}
+      />
     </div>
   );
 }

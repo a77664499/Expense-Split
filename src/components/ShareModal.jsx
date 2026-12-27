@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { X, Copy, Check, Share2, Lock } from 'lucide-react';
+import { X, Copy, Check, Share2, Lock, ShieldAlert } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { buildRoomHash } from '../sync/crypto.js';
 import { encodeSnapshotToHashParam, MAX_SNAPSHOT_PARAM_LEN } from '../sync/docModel.js';
+import ConfirmWarningModal from './ConfirmWarningModal.jsx';
 
 export default function ShareModal({ lang, roomId, secretKey, doc, activityName, onClose }) {
   const qrCanvasRef = useRef(null);
   const [copiedType, setCopiedType] = useState('');
+  const [confirmDialog, setConfirmDialog] = useState(null);
 
   const { liveUrl, snapshotUrl, snapshotKb, snapshotTooLarge } = useMemo(() => {
     const base = `${window.location.origin}${window.location.pathname}`;
@@ -63,8 +65,61 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
 
   const whatsappText =
     lang === 'zh-HK'
-      ? `我開咗「${activityName}」嘅夾數表，撳入去就可以一齊記數同睇結算（唔使登入裝 App）：\n${snapshotUrl || liveUrl}`
-      : `Join our "${activityName}" expense ledger — edit together & view settlement with no login needed:\n${snapshotUrl || liveUrl}`;
+      ? `我開咗「${activityName}」嘅夾數表，撳入去就可以一齊記數同睇結算（唔使登入裝 App）：\n${liveUrl}`
+      : `Join our "${activityName}" expense ledger — edit together & view settlement with no login needed:\n${liveUrl}`;
+
+  const requestCopyLive = () => {
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmCopyLiveLinkTitle'),
+      summaryLines: [{ label: t(lang, 'summaryActivity'), value: activityName }],
+      warnings: [t(lang, 'warnLinkFullPower'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmCopy'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        handleCopy(liveUrl, 'live');
+      },
+    });
+  };
+
+  const requestCopySnapshot = () => {
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmCopySnapLinkTitle'),
+      summaryLines: [
+        { label: t(lang, 'summaryActivity'), value: activityName },
+        { label: t(lang, 'snapshotSizeNote', { kb: snapshotKb }), value: 'URL #r=&k=&s=' },
+      ],
+      warnings: [
+        t(lang, 'warnSnapshotContainsAll'),
+        t(lang, 'warnLinkFullPower'),
+        t(lang, 'warnUnverifiedIdentity'),
+      ],
+      confirmLabel: t(lang, 'confirmCopy'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        handleCopy(snapshotUrl, 'snap');
+      },
+    });
+  };
+
+  const requestShareWhatsApp = () => {
+    setConfirmDialog({
+      tone: 'danger',
+      title: t(lang, 'confirmShareWaTitle'),
+      summaryLines: [{ label: t(lang, 'summaryActivity'), value: activityName }],
+      warnings: [t(lang, 'warnLinkFullPower'), t(lang, 'warnUnverifiedIdentity')],
+      confirmLabel: t(lang, 'confirmOpenLink'),
+      onConfirm: () => {
+        setConfirmDialog(null);
+        window.open(
+          `https://wa.me/?text=${encodeURIComponent(whatsappText)}`,
+          '_blank',
+          'noopener,noreferrer',
+        );
+      },
+    });
+  };
 
   return (
     <div
@@ -87,6 +142,11 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
         </div>
 
         <div className="modal-body">
+          <div className="security-notice-banner tone-danger" id="share-security-banner" role="alert">
+            <ShieldAlert size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            <span>{t(lang, 'shareSecurityBanner')}</span>
+          </div>
+
           <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-600)' }}>
             {t(lang, 'shareSubtitle')}
           </p>
@@ -99,7 +159,7 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
                 id="btn-copy-live-link"
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => handleCopy(liveUrl, 'live')}
+                onClick={requestCopyLive}
               >
                 {copiedType === 'live' ? <Check size={15} /> : <Copy size={15} />}
                 {copiedType === 'live' ? t(lang, 'copied') : t(lang, 'copyLink')}
@@ -127,7 +187,7 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
                   id="btn-copy-snapshot-link"
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => handleCopy(snapshotUrl, 'snap')}
+                  onClick={requestCopySnapshot}
                 >
                   {copiedType === 'snap' ? <Check size={15} /> : <Copy size={15} />}
                   {copiedType === 'snap' ? t(lang, 'copied') : t(lang, 'copyLink')}
@@ -136,15 +196,15 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
             )}
           </div>
 
-          <a
+          <button
+            id="btn-share-whatsapp"
+            type="button"
             className="btn btn-mint"
-            href={`https://wa.me/?text=${encodeURIComponent(whatsappText)}`}
-            target="_blank"
-            rel="noopener noreferrer"
+            onClick={requestShareWhatsApp}
           >
             <Share2 size={16} />
             {t(lang, 'shareWhatsAppBtn')}
-          </a>
+          </button>
 
           <div className="qr-box">
             <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--navy-900)' }}>
@@ -165,6 +225,18 @@ export default function ShareModal({ lang, roomId, secretKey, doc, activityName,
           </button>
         </div>
       </div>
+
+      <ConfirmWarningModal
+        open={Boolean(confirmDialog)}
+        lang={lang}
+        tone={confirmDialog?.tone || 'danger'}
+        title={confirmDialog?.title || ''}
+        summaryLines={confirmDialog?.summaryLines || []}
+        warnings={confirmDialog?.warnings || []}
+        confirmLabel={confirmDialog?.confirmLabel}
+        onConfirm={confirmDialog?.onConfirm}
+        onCancel={() => setConfirmDialog(null)}
+      />
     </div>
   );
 }
