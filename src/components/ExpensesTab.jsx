@@ -1,7 +1,157 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, ReceiptText, RotateCcw, Trash2, Users } from 'lucide-react';
+import { ChevronDown, ChevronUp, Plus, ReceiptText, RotateCcw, StickyNote, Trash2, Users } from 'lucide-react';
 import { t } from '../i18n/translations.js';
 import { formatMoney } from '../core/currencies.js';
+
+function formatWeight(w) {
+  const num = Number(w);
+  if (!Number.isFinite(num)) return '1×';
+  return `${Number(num.toFixed(4))}×`;
+}
+
+function buildSplitTooltip(row, baseCurrency) {
+  const details = row.allocationDetails || [];
+  if (!details.length) return '';
+  return details
+    .map((a) => {
+      const wPart = row.splitMode === 'weights' && a.weight !== null ? ` (${formatWeight(a.weight)})` : '';
+      return `${a.personName}${wPart}: ${formatMoney(a.shareMinor, baseCurrency)}`;
+    })
+    .join('\n');
+}
+
+function ParticipantsCell({ row, baseCurrency }) {
+  const mode = row.splitMode || 'equal';
+  const details = row.allocationDetails || [];
+  if (mode === 'weights' && details.length > 0) {
+    return (
+      <div className="participant-chip-list">
+        {details.map((a) => {
+          const isCustom = a.weight !== null && a.weight !== 1;
+          return (
+            <span
+              key={a.personId}
+              className={`participant-weight-item ${isCustom ? 'is-custom' : ''}`}
+              title={`${a.personName}: ${formatMoney(a.shareMinor, baseCurrency)}`}
+            >
+              <span>{a.personName}</span>
+              <span className="participant-weight-badge num">({formatWeight(a.weight)})</span>
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
+  if (mode === 'exact' && details.length > 0) {
+    return (
+      <div className="participant-chip-list">
+        {details.map((a) => (
+          <span
+            key={a.personId}
+            className="participant-weight-item is-custom"
+          >
+            <span>{a.personName}</span>
+            <span className="participant-weight-badge num">
+              {formatMoney(a.shareMinor, baseCurrency, { showCode: false })}
+            </span>
+          </span>
+        ))}
+      </div>
+    );
+  }
+  return row.participantNames.join(', ');
+}
+
+function SplitDetailCell({ row, baseCurrency, lang }) {
+  const mode = row.splitMode || 'equal';
+  const tooltip = buildSplitTooltip(row, baseCurrency);
+
+  if (mode === 'weights') {
+    const tiers = row.weightTiers || [];
+    const totalW = row.totalWeight !== null ? Number(row.totalWeight.toFixed(4)) : 0;
+    return (
+      <div className="split-tier-list" title={tooltip}>
+        {tiers.length > 0 && tiers.length <= 3 ? (
+          tiers.map((tier) => (
+            <div key={tier.weight} className="split-tier-line num">
+              <span className="tier-label">{formatWeight(tier.weight)}:</span>
+              <span>
+                {formatMoney(tier.sampleShareMinor, baseCurrency)}
+                {tier.hasRounding ? '*' : ''}
+              </span>
+              {tier.count > 1 && <span className="tier-count">({tier.count})</span>}
+            </div>
+          ))
+        ) : (
+          <div className="split-tier-line num">
+            {row.minShareMinor === row.maxShareMinor
+              ? formatMoney(row.minShareMinor, baseCurrency)
+              : `${formatMoney(row.minShareMinor, baseCurrency)} – ${formatMoney(row.maxShareMinor, baseCurrency, { showCode: false })}`}
+          </div>
+        )}
+        <div className="split-sub-note num">
+          {t(lang, 'weightedSummarySub', { total: totalW })}
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === 'exact') {
+    return (
+      <div className="split-tier-list" title={tooltip}>
+        <div className="split-tier-line num">
+          {row.minShareMinor === row.maxShareMinor
+            ? formatMoney(row.minShareMinor, baseCurrency)
+            : `${formatMoney(row.minShareMinor, baseCurrency)} – ${formatMoney(row.maxShareMinor, baseCurrency, { showCode: false })}`}
+        </div>
+        <div className="split-sub-note">{t(lang, 'exactSummarySub')}</div>
+      </div>
+    );
+  }
+
+  return (
+    <span title={row.hasRounding ? t(lang, 'roundingTooltip') : undefined}>
+      {formatMoney(row.perPersonMinor, baseCurrency)}
+      {row.hasRounding && <span style={{ color: 'var(--ink-400)' }}>*</span>}
+    </span>
+  );
+}
+
+function MobileSplitSummary({ row, baseCurrency, lang }) {
+  const mode = row.splitMode || 'equal';
+  if (mode === 'weights') {
+    const tiers = row.weightTiers || [];
+    const tierText = tiers
+      .slice(0, 3)
+      .map((tier) => `${formatWeight(tier.weight)}: ${formatMoney(tier.sampleShareMinor, baseCurrency)}${tier.hasRounding ? '*' : ''}`)
+      .join(' · ');
+    return (
+      <div className="exp-card-split-line num">
+        <span>{tierText || t(lang, 'weightedSummarySub', { total: row.totalWeight ?? 0 })}</span>
+      </div>
+    );
+  }
+  if (mode === 'exact') {
+    const rangeText =
+      row.minShareMinor === row.maxShareMinor
+        ? formatMoney(row.minShareMinor, baseCurrency)
+        : `${formatMoney(row.minShareMinor, baseCurrency)} – ${formatMoney(row.maxShareMinor, baseCurrency, { showCode: false })}`;
+    return (
+      <div className="exp-card-split-line num">
+        <span>{rangeText}</span>
+        <span style={{ color: 'var(--ink-400)' }}>· {t(lang, 'exactSummarySub')}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="exp-card-split-line num">
+      <span>
+        {t(lang, 'mobilePerPerson', { amount: formatMoney(row.perPersonMinor, baseCurrency) })}
+        {row.hasRounding ? '*' : ''}
+      </span>
+    </div>
+  );
+}
 
 function ExpenseBadges({ row, baseCurrency, lang }) {
   const badges = [];
@@ -155,6 +305,12 @@ export default function ExpensesTab({
                       <td>
                         <div className="exp-title">{row.description}</div>
                         <ExpenseBadges row={row} baseCurrency={baseCurrency} lang={lang} />
+                        {row.remark && (
+                          <div className="exp-remark">
+                            <StickyNote size={12} style={{ flexShrink: 0 }} />
+                            <span>{row.remark}</span>
+                          </div>
+                        )}
                         {row.updatedBy && (
                           <div style={{ fontSize: 11.5, color: 'var(--ink-400)', marginTop: 3 }}>
                             {t(lang, 'updatedByMeta', { name: row.updatedBy })}
@@ -174,12 +330,11 @@ export default function ExpensesTab({
                       <td>
                         <span className="badge badge-ice">{row.payerName}</span>
                       </td>
-                      <td style={{ maxWidth: 240, fontSize: 12.5, color: 'var(--ink-600)' }}>
-                        {row.participantNames.join(', ')}
+                      <td style={{ maxWidth: 260, fontSize: 12.5, color: 'var(--ink-600)' }}>
+                        <ParticipantsCell row={row} baseCurrency={baseCurrency} />
                       </td>
                       <td className="align-right num" style={{ whiteSpace: 'nowrap', color: 'var(--ink-700)' }}>
-                        {formatMoney(row.perPersonMinor, baseCurrency)}
-                        {row.hasRounding && <span style={{ color: 'var(--ink-400)' }}>*</span>}
+                        <SplitDetailCell row={row} baseCurrency={baseCurrency} lang={lang} />
                       </td>
                     </tr>
                   ))}
@@ -208,6 +363,12 @@ export default function ExpensesTab({
                   <div style={{ minWidth: 0 }}>
                     <div className="exp-title">{row.description}</div>
                     <ExpenseBadges row={row} baseCurrency={baseCurrency} lang={lang} />
+                    {row.remark && (
+                      <div className="exp-remark">
+                        <StickyNote size={12} style={{ flexShrink: 0 }} />
+                        <span>{row.remark}</span>
+                      </div>
+                    )}
                   </div>
                   <div className="exp-card-amounts num">
                     <div className="exp-amount-primary">
@@ -220,6 +381,7 @@ export default function ExpensesTab({
                     )}
                   </div>
                 </div>
+                <MobileSplitSummary row={row} baseCurrency={baseCurrency} lang={lang} />
                 <div className="exp-card-bottom">
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <span className="num">{row.date}</span>

@@ -119,4 +119,32 @@ describe('Export utilities', () => {
     });
     expect(zhLive).toContain('即時協作連結');
   });
+
+  it('exports Remark, Split Details, and dash Per Person for weighted expenses in CSV', () => {
+    const weightedModel = {
+      ...sampleModel,
+      expenses: [
+        {
+          id: 'e_w',
+          date: '2026-12-28',
+          description: 'Breakfast',
+          remark: 'Kids half price',
+          originalCurrency: 'RMB',
+          originalAmountMinor: 30000,
+          settledBaseMinor: 35067,
+          payerId: 'karina',
+          participantIds: ['karina', 'alice'],
+          splitMode: 'weights',
+          weights: { karina: 1, alice: 0.5 },
+        },
+      ],
+    };
+    const report = buildActivityReport(weightedModel);
+    const csv = buildReportCsv(report, weightedModel);
+    expect(csv).toContain('Remark');
+    expect(csv).toContain('Split Details (HKD)');
+    expect(csv).toContain('Kids half price');
+    expect(csv).toContain(',weights,—,');
+    expect(csv).toContain('Karina (1x): 233.78; Alice (0.5x): 116.89');
+  });
 });

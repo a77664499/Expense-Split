@@ -1671,3 +1671,174 @@
   gap: 8px;
 }
 
+/* ============================================
+   Remarks & Weighted/Exact Split Breakdowns
+   ============================================ */
+.exp-remark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-600);
+  background: var(--surface-subtle);
+  border: 1px solid #e4ebf2;
+  border-radius: 6px;
+  padding: 2px 7px;
+  line-height: 1.35;
+}
+
+.participant-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  line-height: 1.4;
+}
+
+.participant-weight-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--ink-700);
+  background: var(--surface-subtle);
+  border: 1px solid #e4ebf2;
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.participant-weight-item.is-custom {
+  background: var(--ice-50);
+  border-color: var(--ice-200);
+  color: var(--navy-900);
+  font-weight: 600;
+}
+
+.participant-weight-badge {
+  font-size: 11px;
+  color: var(--navy-700);
+  font-weight: 700;
+}
+
+.split-tier-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.split-tier-line {
+  font-size: 12.5px;
+  color: var(--ink-900);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.split-tier-line .tier-label {
+  color: var(--navy-700);
+  font-weight: 700;
+  margin-right: 4px;
+}
+
+.split-tier-line .tier-count {
+  color: var(--ink-400);
+  font-size: 11.5px;
+  font-weight: 500;
+  margin-left: 3px;
+}
+
+.split-sub-note {
+  font-size: 11px;
+  color: var(--ink-400);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.exp-card-split-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-700);
+  background: var(--surface-subtle);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
+.weights-header-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-600);
+}
+
+.weight-split-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.weight-row-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 110px;
+  flex: 1;
+}
+
+.weight-live-share {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--navy-700);
+}
+
+.weight-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.weight-preset-btn {
+  min-height: 30px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-700);
+  font-size: 11.5px;
+  font-weight: 700;
+  transition: all 0.12s ease;
+}
+
+.weight-preset-btn:hover {
+  border-color: var(--navy-700);
+  color: var(--navy-900);
+}
+
+.weight-preset-btn.active {
+  background: var(--navy-900);
+  border-color: var(--navy-900);
+  color: #ffffff;
+}
+
+.weight-num-input {
+  width: 68px;
+  min-height: 30px !important;
+  padding: 4px 7px !important;
+  font-size: 13px !important;
+  text-align: right;
+}
+
+

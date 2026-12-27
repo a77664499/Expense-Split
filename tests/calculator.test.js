@@ -216,4 +216,56 @@ describe('Calculator — splitting modes & proxy validation', () => {
     expect(result.transfers).toHaveLength(2);
     expect(result.totalMovedMinor).toBe(1500);
   });
+
+  it('computes accurate weight tiers, null perPersonMinor, and remark for weighted breakfast split', () => {
+    const weightedModel = {
+      activity: {
+        id: 'act_w',
+        name: 'SZ Breakfast',
+        date: '2026-12-28',
+        baseCurrency: 'HKD',
+        settlementMode: 'coordinator',
+      },
+      people: [
+        { id: 'stephen', name: 'stephen', order: 1 },
+        { id: 'helen', name: 'helen', order: 2 },
+        { id: 'peter', name: 'peter', order: 3 },
+        { id: 'tom', name: 'tom', order: 4 },
+        { id: 'c1', name: 'child 1', order: 5 },
+        { id: 'c2', name: 'Child 2', order: 6 },
+      ],
+      expenses: [
+        {
+          id: 'bf',
+          date: '2026-12-28',
+          description: '早餐',
+          remark: '小朋友半價',
+          originalCurrency: 'RMB',
+          originalAmountMinor: 30000,
+          settledBaseMinor: 35067,
+          payerId: 'peter',
+          participantIds: ['stephen', 'helen', 'peter', 'tom', 'c1', 'c2'],
+          splitMode: 'weights',
+          weights: { stephen: 1, helen: 1, peter: 1, tom: 1, c1: 0.5, c2: 0.5 },
+        },
+      ],
+      proxyRules: [],
+      fxRates: {},
+    };
+
+    const report = buildActivityReport(weightedModel);
+    expect(report.summary.reconciled).toBe(true);
+    const row = report.expenseRows[0];
+    expect(row.perPersonMinor).toBeNull();
+    expect(row.remark).toBe('小朋友半價');
+    expect(row.totalWeight).toBe(5);
+    expect(row.weightTiers).toHaveLength(2);
+    expect(row.weightTiers[0].weight).toBe(1);
+    expect(row.weightTiers[0].count).toBe(4);
+    expect(row.weightTiers[1].weight).toBe(0.5);
+    expect(row.weightTiers[1].count).toBe(2);
+    expect(row.weightTiers[1].minShareMinor).toBe(3507);
+    expect(row.allocationDetails.reduce((s, a) => s + a.shareMinor, 0)).toBe(35067);
+    expect(row.allocationDetails.find((a) => a.personId === 'c1').weight).toBe(0.5);
+  });
 });

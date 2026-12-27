@@ -244,6 +244,7 @@ export function addOrUpdateExpense(doc, expense, actor = '') {
       id,
       date: expense.date || new Date().toISOString().slice(0, 10),
       description: String(expense.description || '').trim(),
+      remark: String(expense.remark || '').trim(),
       originalCurrency: String(expense.originalCurrency || meta.get('baseCurrency') || 'HKD').toUpperCase(),
       originalAmountMinor: Number(expense.originalAmountMinor),
       serviceChargeBps: Number(expense.serviceChargeBps || 0),

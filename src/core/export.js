@@ -114,6 +114,7 @@ export function buildReportCsv(report, model) {
   rows.push([
     'Date',
     'Description',
+    'Remark',
     'Original Currency',
     'Original Amount',
     'Service Charge (%)',
@@ -122,15 +123,38 @@ export function buildReportCsv(report, model) {
     'Paid By',
     'Participants',
     'Split Mode',
-    `Per Person Avg (${base})`,
+    `Per Person (${base})`,
+    `Split Details (${base})`,
   ]);
 
   const sortedExpenses = [...report.allExpenseRows].sort((a, b) => a.date.localeCompare(b.date));
   const namesMap = new Map((model.people || []).map((p) => [p.id, p.name]));
   for (const exp of sortedExpenses) {
+    const mode = exp.splitMode || 'equal';
+    const perPersonCell =
+      mode === 'equal' && Number.isFinite(exp.perPersonMinor)
+        ? minorToMajorNumber(exp.perPersonMinor, base).toFixed(2)
+        : '—';
+    let splitDetails = '';
+    if (mode === 'equal' && Number.isFinite(exp.perPersonMinor)) {
+      splitDetails = `${formatMoney(exp.perPersonMinor, base)} / person`;
+    } else if (mode === 'weights') {
+      splitDetails = (exp.allocations || [])
+        .map((a) => {
+          const wRaw = Number(exp.weights?.[a.personId] ?? 1);
+          const w = Number.isFinite(wRaw) ? Number(wRaw.toFixed(4)) : 1;
+          return `${namesMap.get(a.personId) || a.personId} (${w}x): ${minorToMajorNumber(a.shareMinor, base).toFixed(2)}`;
+        })
+        .join('; ');
+    } else if (mode === 'exact') {
+      splitDetails = (exp.allocations || [])
+        .map((a) => `${namesMap.get(a.personId) || a.personId}: ${minorToMajorNumber(a.shareMinor, base).toFixed(2)}`)
+        .join('; ');
+    }
     rows.push([
       exp.date,
       exp.description,
+      exp.remark || '',
       exp.originalCurrency,
       minorToMajorNumber(exp.grossOriginalMinor, exp.originalCurrency),
       ((exp.serviceChargeBps || 0) / 100).toFixed(2),
@@ -138,8 +162,9 @@ export function buildReportCsv(report, model) {
       minorToMajorNumber(exp.baseAmountMinor, base).toFixed(2),
       namesMap.get(exp.payerId) || exp.payerId,
       (exp.participantIds || []).map((id) => namesMap.get(id) || id).join(', '),
-      exp.splitMode || 'equal',
-      minorToMajorNumber(exp.perPersonMinor, base).toFixed(2),
+      mode,
+      perPersonCell,
+      splitDetails,
     ]);
   }
 

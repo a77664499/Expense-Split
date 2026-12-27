@@ -266,14 +266,59 @@ export function calculateBalances(model) {
     }
 
     const participantCount = expense.participantIds.length;
-    const perPersonMinor = Math.floor(resolved.baseAmountMinor / participantCount);
+    const splitMode = expense.splitMode || 'equal';
+    const shareValues = allocations.map((a) => a.shareMinor);
+    const minShareMinor = Math.min(...shareValues);
+    const maxShareMinor = Math.max(...shareValues);
+    const perPersonMinor = splitMode === 'equal' ? Math.floor(resolved.baseAmountMinor / participantCount) : null;
+
+    let totalWeight = null;
+    let weightTiers = [];
+    if (splitMode === 'weights') {
+      const tierMap = new Map();
+      let sumW = 0;
+      for (const allocation of allocations) {
+        const rawW = Number(expense.weights?.[allocation.personId] ?? 1);
+        const w = Number.isFinite(rawW) ? Number(rawW.toFixed(4)) : 1;
+        sumW += w;
+        if (!tierMap.has(w)) {
+          tierMap.set(w, {
+            weight: w,
+            count: 0,
+            minShareMinor: allocation.shareMinor,
+            maxShareMinor: allocation.shareMinor,
+            personIds: [],
+          });
+        }
+        const tier = tierMap.get(w);
+        tier.count += 1;
+        tier.minShareMinor = Math.min(tier.minShareMinor, allocation.shareMinor);
+        tier.maxShareMinor = Math.max(tier.maxShareMinor, allocation.shareMinor);
+        tier.personIds.push(allocation.personId);
+      }
+      totalWeight = Number(sumW.toFixed(4));
+      weightTiers = [...tierMap.values()]
+        .sort((a, b) => b.weight - a.weight)
+        .map((tier) => ({
+          ...tier,
+          sampleShareMinor: tier.minShareMinor,
+          hasRounding: tier.minShareMinor !== tier.maxShareMinor,
+        }));
+    }
 
     resolvedExpenses.push({
       ...expense,
       ...resolved,
+      remark: String(expense.remark || '').trim(),
       allocations,
       perPersonMinor,
-      hasRounding: resolved.baseAmountMinor % participantCount !== 0,
+      minShareMinor,
+      maxShareMinor,
+      totalWeight,
+      weightTiers,
+      hasRounding: splitMode === 'equal'
+        ? resolved.baseAmountMinor % participantCount !== 0
+        : minShareMinor !== maxShareMinor,
     });
   }
 
@@ -462,11 +507,28 @@ export function buildActivityReport(model, options = {}) {
     .map((expense, index) => ({ expense, index }))
     .filter(({ expense }) => !expenseDate || expense.date === expenseDate)
     .sort((a, b) => a.expense.date.localeCompare(b.expense.date) || a.index - b.index)
-    .map(({ expense }) => ({
-      ...expense,
-      payerName: namesMap.get(expense.payerId) || '',
-      participantNames: expense.participantIds.map((id) => namesMap.get(id) || ''),
-    }));
+    .map(({ expense }) => {
+      const splitMode = expense.splitMode || 'equal';
+      const allocationDetails = (expense.allocations || []).map((a) => {
+        const wRaw = Number(expense.weights?.[a.personId] ?? 1);
+        return {
+          ...a,
+          personName: namesMap.get(a.personId) || '',
+          weight: splitMode === 'weights' && Number.isFinite(wRaw) ? Number(wRaw.toFixed(4)) : null,
+        };
+      });
+      const weightTiers = (expense.weightTiers || []).map((tier) => ({
+        ...tier,
+        personNames: tier.personIds.map((id) => namesMap.get(id) || ''),
+      }));
+      return {
+        ...expense,
+        payerName: namesMap.get(expense.payerId) || '',
+        participantNames: expense.participantIds.map((id) => namesMap.get(id) || ''),
+        allocationDetails,
+        weightTiers,
+      };
+    });
 
   const balanceRows = calc.balances.map((row) => ({
     ...row,

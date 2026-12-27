@@ -9,7 +9,7 @@ import {
   getCurrencyMeta,
   majorToMinor,
 } from '../core/currencies.js';
-import { resolveExpenseBaseMinor } from '../core/calculator.js';
+import { resolveExpenseBaseMinor, splitExpense } from '../core/calculator.js';
 
 export default function ExpenseModal({
   lang,
@@ -28,6 +28,7 @@ export default function ExpenseModal({
   const initialServiceBps = editingExpense?.serviceChargeBps || 0;
 
   const [description, setDescription] = useState(editingExpense?.description || '');
+  const [remark, setRemark] = useState(editingExpense?.remark || '');
   const [date, setDate] = useState(
     editingExpense?.date || model.activity.date || new Date().toISOString().slice(0, 10),
   );
@@ -108,6 +109,33 @@ export default function ExpenseModal({
       return null;
     }
   }, [amountStr, currency, serviceChargeBps, fxOverrideStr, settledBaseStr, baseCurrency, model.fxRates]);
+
+  const weightedPreview = useMemo(() => {
+    if (splitMode !== 'weights' || !participantIds.length) return { totalWeight: 0, shares: {} };
+    const weights = {};
+    let totalW = 0;
+    for (const id of participantIds) {
+      const val = Number(weightsMap[id] ?? 1);
+      const safeVal = Number.isFinite(val) && val >= 0 ? val : 0;
+      weights[id] = safeVal;
+      totalW += safeVal;
+    }
+    const roundedTotal = Number(totalW.toFixed(4));
+    if (!preview || totalW <= 0) {
+      return { totalWeight: roundedTotal, shares: {} };
+    }
+    try {
+      const allocs = splitExpense(preview.baseAmountMinor, participantIds, payerId, {
+        splitMode: 'weights',
+        weights,
+      });
+      const shares = {};
+      for (const a of allocs) shares[a.personId] = a.shareMinor;
+      return { totalWeight: roundedTotal, shares };
+    } catch {
+      return { totalWeight: roundedTotal, shares: {} };
+    }
+  }, [splitMode, participantIds, weightsMap, preview, payerId]);
 
   const exactSummary = useMemo(() => {
     if (!preview || splitMode !== 'exact') return null;
@@ -221,6 +249,7 @@ export default function ExpenseModal({
     onSave({
       id: editingExpense?.id,
       description: cleanDesc,
+      remark: remark.trim(),
       date,
       originalCurrency: currency,
       originalAmountMinor: origMinor,
@@ -280,6 +309,17 @@ export default function ExpenseModal({
                 onChange={(e) => setDate(e.target.value)}
               />
             </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="exp-remark">{t(lang, 'remarkLabel')}</label>
+            <input
+              id="exp-remark"
+              className="input input-sm"
+              value={remark}
+              onChange={(e) => setRemark(e.target.value)}
+              placeholder={t(lang, 'remarkPlaceholder')}
+            />
           </div>
 
           <div className="field">
@@ -526,21 +566,54 @@ export default function ExpenseModal({
 
             {splitMode === 'weights' && participantIds.length > 0 && (
               <div className="custom-split-list">
+                <div className="weights-header-bar">
+                  <span className="num">
+                    {t(lang, 'weightsHint', { total: weightedPreview.totalWeight })}
+                  </span>
+                </div>
                 {people
                   .filter((p) => participantIds.includes(p.id))
-                  .map((p) => (
-                    <div key={p.id} className="custom-split-row">
-                      <strong>{p.name}</strong>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0"
-                        className="input input-sm num"
-                        value={weightsMap[p.id] ?? '1'}
-                        onChange={(e) => setWeightsMap((prev) => ({ ...prev, [p.id]: e.target.value }))}
-                      />
-                    </div>
-                  ))}
+                  .map((p) => {
+                    const currentVal = String(weightsMap[p.id] ?? '1');
+                    const currentNum = Number(currentVal);
+                    const liveShare = weightedPreview.shares[p.id];
+                    return (
+                      <div key={p.id} className="weight-split-row">
+                        <div className="weight-row-left">
+                          <strong>{p.name}</strong>
+                          {Number.isFinite(liveShare) && (
+                            <span className="weight-live-share num">
+                              → {formatMoney(liveShare, baseCurrency)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="weight-row-controls">
+                          {['0.5', '1', '2'].map((preset) => (
+                            <button
+                              key={preset}
+                              id={`weight-preset-${p.id}-${preset.replace('.', '_')}`}
+                              type="button"
+                              className={`weight-preset-btn num ${
+                                Number.isFinite(currentNum) && currentNum === Number(preset) ? 'active' : ''
+                              }`}
+                              onClick={() => setWeightsMap((prev) => ({ ...prev, [p.id]: preset }))}
+                            >
+                              {preset}×
+                            </button>
+                          ))}
+                          <input
+                            id={`weight-input-${p.id}`}
+                            type="number"
+                            step="0.5"
+                            min="0"
+                            className="input input-sm num weight-num-input"
+                            value={currentVal}
+                            onChange={(e) => setWeightsMap((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
             )}
 

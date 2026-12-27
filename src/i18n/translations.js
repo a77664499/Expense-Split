@@ -97,7 +97,15 @@ export const TRANSLATIONS = {
     colAmount: '金額',
     colPaidBy: '付款人',
     colParticipants: '參與者',
-    colPerPerson: '每人分攤',
+    colPerPerson: '每人 / 分攤明細',
+    remarkLabel: '備註（選填）',
+    remarkPlaceholder: '例如：小朋友半價 0.5× / 邊個冇飲酒',
+    remarkPrefix: '備註：{text}',
+    weightedSummarySub: '按權重（共 {total} 份）',
+    exactSummarySub: '指定金額（非均分）',
+    roundingTooltip: '因金額除唔盡，尾數 1 仙優先派俾付款人',
+    weightsHint: '共 {total} 份 · 例：成人 1×、小童 0.5×',
+    mobilePerPerson: '每人 {amount}',
 
     // Expense Modal
     addExpenseTitle: '記一筆開支',
@@ -327,7 +335,15 @@ export const TRANSLATIONS = {
     colAmount: 'Amount',
     colPaidBy: 'Paid By',
     colParticipants: 'Participants',
-    colPerPerson: 'Per Person',
+    colPerPerson: 'Split / Per Person',
+    remarkLabel: 'Remark (optional)',
+    remarkPlaceholder: 'e.g., Kids half price 0.5× / No alcohol',
+    remarkPrefix: 'Note: {text}',
+    weightedSummarySub: 'Weighted ({total} shares)',
+    exactSummarySub: 'Exact split (non-equal)',
+    roundingTooltip: '1¢ rounding remainder assigned starting with payer',
+    weightsHint: 'Total {total} shares · e.g. Adult 1×, Child 0.5×',
+    mobilePerPerson: '{amount} / person',
 
     // Expense Modal
     addExpenseTitle: 'Add Expense',
